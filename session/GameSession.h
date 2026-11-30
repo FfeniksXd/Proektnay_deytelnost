@@ -42,6 +42,13 @@ public:
     bool isGameOver() const override;
     std::optional<Cell> winner() const override;
 
+    // --- Для сетевой игры (нет в IGameController) ---
+    // Откатить ровно один последний ход; очередь возвращается тому, кто его сделал.
+    // false = откатывать нечего. (requestUndo откатывает пару ходов против ИИ, а здесь нужен один.)
+    bool undoLastMove();
+    // Поменять игроков местами (для перезапуска с обменом сторон). Вызывать перед start().
+    void swapSides();
+
 private:
     GameRules rules_;
     Board board_;

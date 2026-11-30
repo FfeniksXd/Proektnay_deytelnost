@@ -19,8 +19,9 @@
 // Соединением клиент НЕ владеет (его создаёт адаптер Qt): оно должно жить, пока не сработал
 // onClosed или пока клиент не вызвал close().
 //
-// Реализована часть А: подключение, ходы, конец игры, sync. Отмена и перезапуск, ping
-// и переподключение будут в части Б (пока потеря связи завершает партию).
+// Реализовано: подключение, ходы, конец игры, sync, отмена хода и перезапуск партии с
+// согласием соперника. Ping и переподключение будут в части Б2 (пока потеря связи
+// завершает партию).
 class NetworkClient : public IGameController {
 public:
     enum class State { Idle, Connecting, Playing, Finished };
@@ -42,10 +43,10 @@ public:
     void setObserver(IGameObserver* observer) override;
     void start() override;                       // партия начнётся, когда хост пришлёт welcome
     bool makeHumanMove(Position p) override;     // true = ход отправлен хосту
-    void requestUndo() override;                 // часть Б
-    void respondToUndo(bool accept) override;    // часть Б
-    void requestRestart() override;              // часть Б
-    void respondToRestart(bool accept) override; // часть Б
+    void requestUndo() override;                 // отменить мой последний ход (нужно согласие хоста)
+    void respondToUndo(bool accept) override;    // ответ на запрос отмены от хоста
+    void requestRestart() override;              // начать заново (нужно согласие хоста)
+    void respondToRestart(bool accept) override; // ответ на запрос перезапуска от хоста
     const Board& board() const override;
     Cell currentPlayer() const override;
     bool isGameOver() const override;
@@ -61,6 +62,13 @@ private:
     void onMoveRejected(const proto::MoveRejected& m);
     void onGameOver(const proto::GameOver& m);
     void onSync(const proto::Sync& m);
+    void onUndoRequest(int moveNo);
+    void onUndoApplied();
+    void onUndoDeclined();
+    void onRestartRequest();
+    void onRestartApplied(const proto::RestartApplied& m);
+    void onRestartDeclined();
+    bool canRestart() const;
 
     void send(const proto::Message& message);
     void closeConnection();
@@ -81,4 +89,10 @@ private:
     std::string token_;           // понадобится для переподключения (часть Б)
     bool pendingMove_ = false;    // свой ход отправлен, подтверждения ещё нет
     bool errorReceived_ = false;  // хост уже объяснил причину отказа сообщением error
+
+    // Запрос отмены или перезапуска, который ждёт ответа (одновременно не больше одного).
+    // Пока он ждёт, свои ходы не принимаются.
+    enum class Request { None, UndoByMe, UndoFromHost, RestartByMe, RestartFromHost };
+    Request req_ = Request::None;
+    int reqMoveNo_ = 0;
 };

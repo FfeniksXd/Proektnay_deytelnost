@@ -31,9 +31,9 @@ struct HostOptions {
 // Соединениями хост НЕ владеет: их создаёт и хранит слушающая сторона (адаптер Qt).
 // Соединение должно жить, пока не сработал onClosed или пока хост не вызвал close().
 //
-// Реализована часть А: рукопожатие, ходы, рассылка событий, отказ посторонним,
-// переподключение по токену. Отмена и перезапуск, ping и пауза на потерю связи
-// будут в части Б (пока потеря связи завершает партию).
+// Реализовано: рукопожатие, ходы, рассылка событий, отказ посторонним, переподключение по
+// токену, отмена хода и перезапуск партии с согласием соперника. Ping и пауза на потерю
+// связи будут в части Б2 (пока потеря связи завершает партию).
 class NetworkHost : public IGameController, private IGameObserver {
 public:
     enum class State { WaitingForClient, Playing, Finished };
@@ -52,10 +52,10 @@ public:
     void setObserver(IGameObserver* observer) override;
     void start() override;                       // партия начнётся сама, когда подключится клиент
     bool makeHumanMove(Position p) override;
-    void requestUndo() override;                 // часть Б
-    void respondToUndo(bool accept) override;    // часть Б
-    void requestRestart() override;              // часть Б
-    void respondToRestart(bool accept) override; // часть Б
+    void requestUndo() override;                 // отменить мой последний ход (нужно согласие клиента)
+    void respondToUndo(bool accept) override;    // ответ на запрос отмены от клиента
+    void requestRestart() override;              // начать заново (нужно согласие клиента)
+    void respondToRestart(bool accept) override; // ответ на запрос перезапуска от клиента
     const Board& board() const override;
     Cell currentPlayer() const override;
     bool isGameOver() const override;
@@ -96,6 +96,17 @@ private:
     void startGameWith(IConnection* connection);
     void resumeWith(IConnection* connection);
 
+    // --- Отмена и перезапуск ---
+    void onClientUndoRequest(int moveNo);
+    void onClientUndoResponse(const proto::UndoResponse& response);
+    void onClientRestartRequest();
+    void onClientRestartResponse(bool accept);
+    void applyUndo();
+    void doRestart();
+    bool canRestart() const;
+    Cell hostSymbol() const;
+    proto::Sync makeSync() const;
+
     GameMode mode_;
     HostOptions options_;
     GameRules rules_;          // для проверки ходов клиента до передачи их сессии
@@ -109,6 +120,12 @@ private:
     Cell remoteSymbol_ = Cell::O;
     std::string token_;
     int moveCount_ = 0;
+
+    // Запрос отмены или перезапуска, который ждёт ответа (одновременно не больше одного).
+    // Пока он ждёт, ходы не принимаются.
+    enum class Request { None, UndoFromClient, UndoFromHost, RestartFromClient, RestartFromHost };
+    Request request_ = Request::None;
+    int requestMoveNo_ = 0;
 
     IConnection* active_ = nullptr;          // подтверждённый клиент
     std::vector<IConnection*> pending_;      // подключились, но ещё не прислали hello

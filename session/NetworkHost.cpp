@@ -77,10 +77,12 @@ void NetworkHost::reject(IConnection* connection, const std::string& code, const
 void NetworkHost::dropActive() {
     IConnection* c = active_;
     active_ = nullptr;
+    request_ = Request::None;
     if (c) c->close();
 }
 
 void NetworkHost::abortGame(const std::string& reason) {
+    request_ = Request::None;
     if (state_ != State::Playing) return;
     state_ = State::Finished;
     if (gui_) gui_->onGameAborted(reason);
@@ -187,6 +189,7 @@ void NetworkHost::resumeWith(IConnection* connection) {
     IConnection* old = active_;
     active_ = connection;       // события старого соединения теперь игнорируются
     if (old) old->close();
+    request_ = Request::None;   // запросы, отправленные по старому соединению, потеряны
 
     proto::Welcome welcome;
     welcome.mode = mode_;
@@ -194,13 +197,7 @@ void NetworkHost::resumeWith(IConnection* connection) {
     welcome.resumeToken = token_;
     sendToClient(welcome);
 
-    proto::Sync sync;
-    sync.board = session_->board().cells();
-    sync.currentPlayer = session_->currentPlayer();
-    sync.moveCount = moveCount_;
-    sync.gameOver = session_->isGameOver();
-    sync.winner = session_->winner();
-    sendToClient(sync);
+    sendToClient(makeSync());
 }
 
 // ----- Подтверждённый клиент -----
@@ -224,11 +221,14 @@ void NetworkHost::onActiveLine(const std::string& line) {
     } else if (std::holds_alternative<proto::Bye>(m)) {
         dropActive();
         abortGame("Соперник вышел из игры");
-    } else if (std::holds_alternative<proto::UndoRequest>(m) ||
-               std::holds_alternative<proto::UndoResponse>(m) ||
-               std::holds_alternative<proto::RestartRequest>(m) ||
-               std::holds_alternative<proto::RestartResponse>(m)) {
-        sendToClient(proto::Error{"not_supported", "undo and restart are not supported yet"});
+    } else if (const proto::UndoRequest* u = std::get_if<proto::UndoRequest>(&m)) {
+        onClientUndoRequest(u->moveNo);
+    } else if (const proto::UndoResponse* u = std::get_if<proto::UndoResponse>(&m)) {
+        onClientUndoResponse(*u);
+    } else if (std::holds_alternative<proto::RestartRequest>(m)) {
+        onClientRestartRequest();
+    } else if (const proto::RestartResponse* r = std::get_if<proto::RestartResponse>(&m)) {
+        onClientRestartResponse(r->accept);
     } else {
         sendToClient(proto::Error{"unexpected_message", "this message is not expected from a client"});
     }
@@ -239,6 +239,8 @@ void NetworkHost::onActiveLine(const std::string& line) {
 void NetworkHost::onClientMove(Position pos) {
     if (state_ != State::Playing) {
         sendToClient(proto::MoveRejected{proto::RejectReason::GameOver});
+    } else if (request_ != Request::None) {
+        sendToClient(proto::MoveRejected{proto::RejectReason::NotYourTurn}); // идёт запрос отмены/перезапуска
     } else if (!remote_ || !remote_->isWaiting()) {
         sendToClient(proto::MoveRejected{proto::RejectReason::NotYourTurn});
     } else if (!rules_.isValidMove(session_->board(), pos)) {
@@ -257,13 +259,45 @@ void NetworkHost::start() {
 }
 
 bool NetworkHost::makeHumanMove(Position p) {
+    if (request_ != Request::None) return false; // пока запрос ждёт ответа, ходить нельзя
     return state_ == State::Playing && session_ && session_->makeHumanMove(p);
 }
 
-void NetworkHost::requestUndo() {}
-void NetworkHost::respondToUndo(bool) {}
-void NetworkHost::requestRestart() {}
-void NetworkHost::respondToRestart(bool) {}
+// Отменить мой последний ход: нужно согласие клиента
+void NetworkHost::requestUndo() {
+    if (state_ != State::Playing || request_ != Request::None || !active_) return;
+    if (moveCount_ == 0 || session_->currentPlayer() != remoteSymbol_) return; // последним ходил не хост
+    request_ = Request::UndoFromHost;
+    requestMoveNo_ = moveCount_;
+    sendToClient(proto::UndoRequest{moveCount_});
+}
+
+// Ответ окна хоста на запрос отмены от клиента
+void NetworkHost::respondToUndo(bool accept) {
+    if (request_ != Request::UndoFromClient) return;
+    if (accept) {
+        applyUndo();
+    } else {
+        request_ = Request::None;
+        sendToClient(proto::UndoDeclined{requestMoveNo_});
+    }
+}
+
+void NetworkHost::requestRestart() {
+    if (!canRestart() || request_ != Request::None) return;
+    request_ = Request::RestartFromHost;
+    sendToClient(proto::RestartRequest{});
+}
+
+void NetworkHost::respondToRestart(bool accept) {
+    if (request_ != Request::RestartFromClient) return;
+    if (accept) {
+        doRestart();
+    } else {
+        request_ = Request::None;
+        sendToClient(proto::RestartDeclined{});
+    }
+}
 
 const Board& NetworkHost::board() const {
     return session_ ? session_->board() : emptyBoard_;
@@ -320,4 +354,102 @@ void NetworkHost::onOpponentReconnected() { if (gui_) gui_->onOpponentReconnecte
 void NetworkHost::onGameAborted(const std::string& reason) { if (gui_) gui_->onGameAborted(reason); }
 void NetworkHost::onError(const std::string& code, const std::string& text) {
     if (gui_) gui_->onError(code, text);
+}
+
+// ======================= Отмена и перезапуск =======================
+
+Cell NetworkHost::hostSymbol() const {
+    return remoteSymbol_ == Cell::X ? Cell::O : Cell::X;
+}
+
+// Перезапуск возможен, пока клиент на связи и партия идёт или закончилась (но не прервана)
+bool NetworkHost::canRestart() const {
+    return active_ && session_ &&
+           (state_ == State::Playing || (state_ == State::Finished && session_->isGameOver()));
+}
+
+proto::Sync NetworkHost::makeSync() const {
+    proto::Sync sync;
+    sync.board = session_->board().cells();
+    sync.currentPlayer = session_->currentPlayer();
+    sync.moveCount = moveCount_;
+    sync.gameOver = session_->isGameOver();
+    sync.winner = session_->winner();
+    return sync;
+}
+
+// Клиент просит отменить его последний ход
+void NetworkHost::onClientUndoRequest(int moveNo) {
+    // Запрос верен, только если номер совпадает с последним ходом (иначе он устарел:
+    // например, хост успел сходить) и последним действительно ходил клиент.
+    const bool valid = state_ == State::Playing && request_ == Request::None &&
+                       moveNo > 0 && moveNo == moveCount_ &&
+                       session_->currentPlayer() == hostSymbol();
+    if (!valid) {
+        sendToClient(proto::UndoDeclined{moveNo});
+        return;
+    }
+    request_ = Request::UndoFromClient;
+    requestMoveNo_ = moveNo;
+    if (gui_) gui_->onUndoRequested(); // ответит окно: respondToUndo(...)
+}
+
+// Клиент ответил на наш запрос отмены
+void NetworkHost::onClientUndoResponse(const proto::UndoResponse& response) {
+    if (request_ != Request::UndoFromHost || response.moveNo != requestMoveNo_) return;
+    if (response.accept && state_ == State::Playing && moveCount_ == requestMoveNo_) {
+        applyUndo();
+    } else {
+        request_ = Request::None;
+        if (gui_) gui_->onUndoDeclined();
+    }
+}
+
+// Откат согласован: откатываем один ход, клиенту сообщаем и присылаем полное состояние
+void NetworkHost::applyUndo() {
+    request_ = Request::None;
+    session_->undoLastMove();
+    --moveCount_;
+    sendToClient(proto::UndoApplied{moveCount_});
+    sendToClient(makeSync());
+}
+
+void NetworkHost::onClientRestartRequest() {
+    if (!canRestart()) {
+        sendToClient(proto::RestartDeclined{});
+        return;
+    }
+    if (request_ == Request::RestartFromHost) {
+        doRestart();            // оба хотят начать заново: согласие не нужно
+        return;
+    }
+    if (request_ != Request::None) {
+        sendToClient(proto::RestartDeclined{}); // уже идёт другой запрос
+        return;
+    }
+    request_ = Request::RestartFromClient;
+    if (gui_) gui_->onRestartRequested(); // ответит окно: respondToRestart(...)
+}
+
+void NetworkHost::onClientRestartResponse(bool accept) {
+    if (request_ != Request::RestartFromHost) return;
+    if (accept && canRestart()) {
+        doRestart();
+    } else {
+        request_ = Request::None;
+        if (gui_) gui_->onRestartDeclined();
+    }
+}
+
+// Перезапуск согласован: стороны меняются местами, партия начинается заново
+void NetworkHost::doRestart() {
+    request_ = Request::None;
+    session_->swapSides();
+    remoteSymbol_ = hostSymbol();   // клиент теперь играет за прежнюю сторону хоста
+    state_ = State::Playing;
+    moveCount_ = 0;
+
+    sendToClient(proto::RestartApplied{remoteSymbol_});
+    if (gui_) gui_->onGameStarted(hostSymbol());
+    session_->start();
 }

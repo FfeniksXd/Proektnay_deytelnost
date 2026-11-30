@@ -33,3 +33,7 @@ gtest_discover_tests(line_splitter_tests)
 add_executable(qt_net_tests test_qt_net.cpp)
 target_link_libraries(qt_net_tests PRIVATE session_qt session core GTest::gtest)
 add_test(NAME qt_net_tests COMMAND qt_net_tests)
+
+add_executable(undo_restart_tests test_undo_restart.cpp)
+target_link_libraries(undo_restart_tests PRIVATE session core GTest::gtest_main)
+gtest_discover_tests(undo_restart_tests)

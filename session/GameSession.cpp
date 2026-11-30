@@ -85,7 +85,7 @@ void GameSession::advance() {
         // Ответил сразу: waiting_ уже false, цикл пойдёт дальше.
         // Ответит позже: сообщаем GUI, что игрок думает; цикл закончится,
         // а onMoveReady продолжит цепочку.
-        if (waiting_) setThinking(true);
+        if (waiting_) setThinking(true); 
     }
 
     advancing_ = false;
@@ -129,7 +129,7 @@ bool GameSession::makeHumanMove(Position p) {
 
     if (!applyMove(p)) return false;
 
-    // После хода человека даём ответить ИИ
+     //После хода человека даём ответить ИИ
     advance();
     return true;
 }
@@ -196,3 +196,25 @@ const Board& GameSession::board() const { return board_; }
 Cell GameSession::currentPlayer() const { return currentPlayer_; }
 bool GameSession::isGameOver() const { return isGameOver_; }
 std::optional<Cell> GameSession::winner() const { return winner_; }
+
+bool GameSession::undoLastMove() {
+    if (history_.empty()) return false;
+
+    resetPending(); // ответы на уже отправленные запросы станут устаревшими
+
+    MoveRecord last = history_.back();
+    history_.pop_back();
+    board_.set(last.pos.row, last.pos.col, Cell::Empty);
+    currentPlayer_ = last.player;
+    isGameOver_ = false;
+    winner_ = std::nullopt;
+
+    notifyBoardChanged();
+    notifyTurnChanged();
+    advance(); // если очередь у удалённого игрока, сессия снова ждёт его ход
+    return true;
+}
+
+void GameSession::swapSides() {
+    std::swap(playerX_, playerO_);
+}

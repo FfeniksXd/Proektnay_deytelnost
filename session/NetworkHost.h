@@ -1,11 +1,15 @@
 #pragma once
 #include "Codec.h"
 #include "GameSession.h"
+#include "Heartbeat.h"
 #include "IConnection.h"
 #include "IGameController.h"
 #include "IGameObserver.h"
+#include "IScheduler.h"
+#include "NetTiming.h"
 #include "RemotePlayer.h"
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -18,6 +22,10 @@ struct HostOptions {
     std::function<bool()> coinFlip;
     // Секретный токен для переподключения. Пусто = случайный.
     std::function<std::string()> makeToken;
+    // Таймеры: ping, пауза на потерю связи, таймаут hello. nullptr = без таймеров: потеря связи
+    // сразу завершает партию, ping не отправляется. Планировщик должен жить дольше хоста.
+    IScheduler* scheduler = nullptr;
+    NetTiming timing;
 };
 
 // Сторона хоста сетевой игры. Для окна выглядит как IGameController (как и локальная
@@ -31,12 +39,13 @@ struct HostOptions {
 // Соединениями хост НЕ владеет: их создаёт и хранит слушающая сторона (адаптер Qt).
 // Соединение должно жить, пока не сработал onClosed или пока хост не вызвал close().
 //
-// Реализовано: рукопожатие, ходы, рассылка событий, отказ посторонним, переподключение по
-// токену, отмена хода и перезапуск партии с согласием соперника. Ping и пауза на потерю
-// связи будут в части Б2 (пока потеря связи завершает партию).
+// Реализовано: рукопожатие, ходы, рассылка событий, отказ посторонним, возвращение по токену,
+// отмена хода и перезапуск партии с согласием соперника. Если задан планировщик: ping,
+// пауза на потерю связи (клиенту даётся время вернуться) и таймаут hello.
 class NetworkHost : public IGameController, private IGameObserver {
 public:
-    enum class State { WaitingForClient, Playing, Finished };
+    // Paused: связь с клиентом потеряна, ждём его возвращения (только с планировщиком)
+    enum class State { WaitingForClient, Playing, Paused, Finished };
 
     explicit NetworkHost(GameMode mode, HostOptions options = {});
     ~NetworkHost() override;
@@ -107,6 +116,14 @@ private:
     Cell hostSymbol() const;
     proto::Sync makeSync() const;
 
+    // --- Ping, пауза, таймауты ---
+    void startHeartbeat();
+    void stopHeartbeat();
+    void onSilence();
+    void connectionLost();
+    void enterPause();
+    void cancelPauseTimer();
+
     GameMode mode_;
     HostOptions options_;
     GameRules rules_;          // для проверки ходов клиента до передачи их сессии
@@ -129,4 +146,11 @@ private:
 
     IConnection* active_ = nullptr;          // подтверждённый клиент
     std::vector<IConnection*> pending_;      // подключились, но ещё не прислали hello
+
+    // Таймеры (только если задан планировщик)
+    IScheduler* scheduler_ = nullptr;
+    NetTiming timing_;
+    std::unique_ptr<Heartbeat> heartbeat_;
+    TimerId pauseTimer_ = 0;
+    std::map<IConnection*, TimerId> helloTimers_;   // сколько ещё ждём hello от каждого нового соединения
 };

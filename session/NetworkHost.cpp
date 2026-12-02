@@ -25,9 +25,23 @@ std::string randomToken() {
 } // namespace
 
 NetworkHost::NetworkHost(GameMode mode, HostOptions options)
-    : mode_(mode), options_(std::move(options)), rules_(mode), emptyBoard_(mode.boardSize) {}
+    : mode_(mode), options_(std::move(options)), rules_(mode), emptyBoard_(mode.boardSize) {
+    scheduler_ = options_.scheduler;
+    timing_ = options_.timing;
+    if (scheduler_) {
+        heartbeat_ = std::make_unique<Heartbeat>(
+            *scheduler_, timing_.pingIntervalMs, timing_.silenceLimitMs,
+            [this] { sendToClient(proto::Ping{}); },
+            [this] { onSilence(); });
+    }
+}
 
 NetworkHost::~NetworkHost() {
+    stopHeartbeat();
+    cancelPauseTimer();
+    if (scheduler_) {
+        for (auto& entry : helloTimers_) scheduler_->cancel(entry.second);
+    }
     // Соединения живут дольше хоста: отцепляем обработчики, чтобы они не вызвали мёртвый объект
     auto detach = [](IConnection* c) {
         c->setOnLine(nullptr);
@@ -49,6 +63,14 @@ void NetworkHost::acceptConnection(IConnection& connection) {
     pending_.push_back(c);
     c->setOnLine([this, c](const std::string& line) { onLine(c, line); });
     c->setOnClosed([this, c] { onClosed(c); });
+
+    // Новое соединение обязано прислать hello вовремя, иначе закрываем (не даём занять хост)
+    if (scheduler_) {
+        helloTimers_[c] = scheduler_->scheduleAfter(timing_.helloTimeoutMs, [this, c] {
+            helloTimers_.erase(c);
+            if (isPending(c)) reject(c, "hello_timeout", "hello was not received in time");
+        });
+    }
 }
 
 bool NetworkHost::isPending(IConnection* connection) const {
@@ -57,6 +79,11 @@ bool NetworkHost::isPending(IConnection* connection) const {
 
 void NetworkHost::removePending(IConnection* connection) {
     pending_.erase(std::remove(pending_.begin(), pending_.end(), connection), pending_.end());
+    auto timer = helloTimers_.find(connection);
+    if (timer != helloTimers_.end()) {
+        if (scheduler_) scheduler_->cancel(timer->second);
+        helloTimers_.erase(timer);
+    }
 }
 
 void NetworkHost::sendTo(IConnection* connection, const proto::Message& message) {
@@ -78,18 +105,21 @@ void NetworkHost::dropActive() {
     IConnection* c = active_;
     active_ = nullptr;
     request_ = Request::None;
+    stopHeartbeat();
     if (c) c->close();
 }
 
 void NetworkHost::abortGame(const std::string& reason) {
     request_ = Request::None;
-    if (state_ != State::Playing) return;
+    cancelPauseTimer();
+    if (state_ != State::Playing && state_ != State::Paused) return;
     state_ = State::Finished;
     if (gui_) gui_->onGameAborted(reason);
 }
 
 void NetworkHost::onLine(IConnection* connection, const std::string& line) {
     if (connection == active_) {
+        if (heartbeat_) heartbeat_->onReceived(); // любое сообщение доказывает, что клиент жив
         onActiveLine(line);
     } else if (isPending(connection)) {
         onPendingLine(connection, line);
@@ -100,7 +130,9 @@ void NetworkHost::onLine(IConnection* connection, const std::string& line) {
 void NetworkHost::onClosed(IConnection* connection) {
     if (connection == active_) {
         active_ = nullptr;
-        abortGame("Соединение с соперником потеряно"); // часть Б заменит на паузу
+        request_ = Request::None;
+        stopHeartbeat();
+        connectionLost();
     } else {
         removePending(connection);
     }
@@ -138,7 +170,8 @@ void NetworkHost::onPendingLine(IConnection* connection, const std::string& line
             startGameWith(connection);
             return;
         case State::Playing:
-            // Партия идёт: посторонних не пускаем. Исключение: верный токен доказывает,
+        case State::Paused:
+            // Партия идёт (или стоит на паузе): посторонних не пускаем. Исключение: верный токен доказывает,
             // что это тот же игрок (например, хост ещё не заметил обрыв старого соединения).
             if (hello->resumeToken && *hello->resumeToken == token_) {
                 removePending(connection);
@@ -180,6 +213,7 @@ void NetworkHost::startGameWith(IConnection* connection) {
     welcome.yourSymbol = remoteSymbol_;
     welcome.resumeToken = token_;
     sendToClient(welcome);
+    startHeartbeat();
 
     if (gui_) gui_->onGameStarted(hostIsX ? Cell::X : Cell::O);
     session_->start(); // welcome уже отправлен: клиент получит события после него
@@ -191,6 +225,12 @@ void NetworkHost::resumeWith(IConnection* connection) {
     if (old) old->close();
     request_ = Request::None;   // запросы, отправленные по старому соединению, потеряны
 
+    const bool wasPaused = (state_ == State::Paused);
+    if (wasPaused) {
+        cancelPauseTimer();
+        state_ = State::Playing;
+    }
+
     proto::Welcome welcome;
     welcome.mode = mode_;
     welcome.yourSymbol = remoteSymbol_;
@@ -198,6 +238,8 @@ void NetworkHost::resumeWith(IConnection* connection) {
     sendToClient(welcome);
 
     sendToClient(makeSync());
+    startHeartbeat();           // для нового соединения тишину считаем заново
+    if (wasPaused && gui_) gui_->onOpponentReconnected();
 }
 
 // ----- Подтверждённый клиент -----
@@ -452,4 +494,47 @@ void NetworkHost::doRestart() {
     sendToClient(proto::RestartApplied{remoteSymbol_});
     if (gui_) gui_->onGameStarted(hostSymbol());
     session_->start();
+}
+
+// ======================= Ping, пауза, таймауты =======================
+
+void NetworkHost::startHeartbeat() {
+    if (heartbeat_) heartbeat_->start();
+}
+
+void NetworkHost::stopHeartbeat() {
+    if (heartbeat_) heartbeat_->stop();
+}
+
+// От клиента слишком долго ничего нет: считаем соединение потерянным
+void NetworkHost::onSilence() {
+    dropActive();
+    connectionLost();
+}
+
+// Связь с клиентом пропала (закрыта или молчит). Если есть таймеры, ставим партию
+// на паузу и даём клиенту время вернуться, иначе сразу прерываем.
+void NetworkHost::connectionLost() {
+    if (state_ != State::Playing) return; // партия окончена или уже на паузе
+    if (scheduler_) {
+        enterPause();
+    } else {
+        abortGame("Соединение с соперником потеряно");
+    }
+}
+
+void NetworkHost::enterPause() {
+    state_ = State::Paused;
+    request_ = Request::None;
+    cancelPauseTimer();
+    if (gui_) gui_->onOpponentDisconnected(timing_.pauseMs / 1000); // окно считает обратный отсчёт само
+    pauseTimer_ = scheduler_->scheduleAfter(timing_.pauseMs, [this] {
+        pauseTimer_ = 0;
+        abortGame("Соперник не вернулся в партию");
+    });
+}
+
+void NetworkHost::cancelPauseTimer() {
+    if (pauseTimer_ != 0 && scheduler_) scheduler_->cancel(pauseTimer_);
+    pauseTimer_ = 0;
 }

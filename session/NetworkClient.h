@@ -1,10 +1,20 @@
 #pragma once
 #include "Codec.h"
+#include "Heartbeat.h"
 #include "IConnection.h"
 #include "IGameController.h"
 #include "IGameObserver.h"
+#include "IScheduler.h"
+#include "NetTiming.h"
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
+
+// Создаёт НОВОЕ соединение с хостом и сразу начинает подключаться (для возвращения в партию).
+// События соединения должны приходить асинхронно, не внутри этого вызова. Соединением владеет
+// тот, кто вызвал фабрику (адаптер Qt): клиент только закрывает его и больше не трогает.
+using ConnectionFactory = std::function<IConnection*()>;
 
 // Сторона клиента сетевой игры. Для окна выглядит как IGameController (как GameSession
 // и NetworkHost), но настоящей партии не ведёт: правила применяет хост, а клиент
@@ -20,19 +30,25 @@
 // onClosed или пока клиент не вызвал close().
 //
 // Реализовано: подключение, ходы, конец игры, sync, отмена хода и перезапуск партии с
-// согласием соперника. Ping и переподключение будут в части Б2 (пока потеря связи
-// завершает партию).
+// согласием соперника. Если задан планировщик: ping, таймаут подключения. Если задана ещё и
+// фабрика соединений: при потере связи клиент не прерывает партию, а раз в секунду пробует
+// вернуться по токену (Reconnecting), пока не истечёт время паузы хоста.
 class NetworkClient : public IGameController {
 public:
-    enum class State { Idle, Connecting, Playing, Finished };
+    // Reconnecting: связь с хостом потеряна, пробуем вернуться (только с планировщиком и фабрикой)
+    enum class State { Idle, Connecting, Playing, Reconnecting, Finished };
 
-    NetworkClient();
+    // scheduler == nullptr: без таймеров (ping, таймаут подключения и возвращение не работают;
+    // потеря связи сразу завершает партию). Планировщик должен жить дольше клиента.
+    explicit NetworkClient(IScheduler* scheduler = nullptr, NetTiming timing = {});
     ~NetworkClient() override;
     NetworkClient(const NetworkClient&) = delete;
     NetworkClient& operator=(const NetworkClient&) = delete;
 
     // Начать подключение (отправляет hello). Партия начнётся, когда придёт welcome.
     void connect(IConnection& connection);
+    // Откуда брать новые соединения для возвращения в партию (без фабрики не возвращаемся)
+    void setConnectionFactory(ConnectionFactory factory);
     // Аккуратный выход (отправляет bye и закрывает соединение). Окну событий не шлёт.
     void disconnect();
 
@@ -70,6 +86,21 @@ private:
     void onRestartDeclined();
     bool canRestart() const;
 
+    // --- Ping, возвращение, таймеры ---
+    void attach(IConnection* connection);
+    void startHeartbeat();
+    void stopHeartbeat();
+    void onSilence();
+    void connectionLost();
+    void startReconnecting();
+    void attemptReconnect();
+    void abandonAttempt();
+    void scheduleRetry();
+    void resumeAfterReconnect(const proto::Welcome& m);
+    void giveUp(const std::string& reason);
+    void cancelAttemptTimer();
+    void cancelTimers();
+
     void send(const proto::Message& message);
     void closeConnection();
     void fail(const std::string& code, const std::string& text);   // фатальная ошибка
@@ -95,4 +126,13 @@ private:
     enum class Request { None, UndoByMe, UndoFromHost, RestartByMe, RestartFromHost };
     Request req_ = Request::None;
     int reqMoveNo_ = 0;
+
+    // Таймеры (только если задан планировщик)
+    IScheduler* scheduler_ = nullptr;
+    NetTiming timing_;
+    ConnectionFactory factory_;
+    std::unique_ptr<Heartbeat> heartbeat_;
+    TimerId connectTimer_ = 0;     // таймаут подключения (первого или одной попытки возвращения)
+    TimerId reconnectTimer_ = 0;   // общий срок на возвращение
+    TimerId retryTimer_ = 0;       // пауза до следующей попытки
 };

@@ -1,4 +1,4 @@
-// Проверка адаптеров Qt на НАСТОЯЩИХ сокетах (127.0.0.1): 
+// Проверка адаптеров Qt на НАСТОЯЩИХ сокетах (127.0.0.1): то, чего не умеет FakeLink.
 #include <gtest/gtest.h>
 #include "NetworkClient.h"
 #include "NetworkHost.h"
@@ -300,7 +300,9 @@ TEST(QtNetTest, FullGameBetweenHostAndClientOverRealTcp) {
 TEST(QtNetTest, SecondRealClientIsRefusedWhileGameInProgress) {
     NetworkHost* hostPtr = nullptr;
     QtHostServer server([&](IConnection& c) { hostPtr->acceptConnection(c); });
-    NetworkHost host(kClassic, HostOptions{HostSide::X, {}, {}});
+    HostOptions options;
+    options.side = HostSide::X;
+    NetworkHost host(kClassic, options);
     hostPtr = &host;
     ASSERT_TRUE(server.listen(0, QHostAddress::LocalHost));
 

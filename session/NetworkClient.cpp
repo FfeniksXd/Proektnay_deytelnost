@@ -19,9 +19,18 @@ const char* rejectText(proto::RejectReason r) {
 
 } // namespace
 
-NetworkClient::NetworkClient() : board_(3) {}
+NetworkClient::NetworkClient(IScheduler* scheduler, NetTiming timing)
+    : board_(3), scheduler_(scheduler), timing_(timing) {
+    if (scheduler_) {
+        heartbeat_ = std::make_unique<Heartbeat>(
+            *scheduler_, timing_.pingIntervalMs, timing_.silenceLimitMs,
+            [this] { send(proto::Ping{}); },
+            [this] { onSilence(); });
+    }
+}
 
 NetworkClient::~NetworkClient() {
+    cancelTimers();
     if (conn_) {
         conn_->setOnLine(nullptr);   // соединение живёт дольше клиента
         conn_->setOnClosed(nullptr);
@@ -36,14 +45,23 @@ Cell NetworkClient::mySymbol() const { return mySymbol_; }
 
 void NetworkClient::connect(IConnection& connection) {
     if (state_ != State::Idle) return;
-    conn_ = &connection;
+    attach(&connection);
     state_ = State::Connecting;
-    conn_->setOnLine([this](const std::string& line) { onLine(line); });
-    conn_->setOnClosed([this] { onClosed(); });
     send(proto::Hello{});
+    if (scheduler_) {
+        connectTimer_ = scheduler_->scheduleAfter(timing_.connectTimeoutMs, [this] {
+            connectTimer_ = 0;
+            if (state_ == State::Connecting) fail("connection_failed", "Хост не отвечает");
+        });
+    }
+}
+
+void NetworkClient::setConnectionFactory(ConnectionFactory factory) {
+    factory_ = std::move(factory);
 }
 
 void NetworkClient::disconnect() {
+    cancelTimers();
     if (conn_ && state_ != State::Finished) {
         send(proto::Bye{});
     }
@@ -66,12 +84,7 @@ void NetworkClient::closeConnection() {
 // Фатальная ошибка: сообщаем окну, закрываем соединение, партия прервана
 void NetworkClient::fail(const std::string& code, const std::string& text) {
     if (gui_) gui_->onError(code, text);
-    closeConnection();
-    pendingMove_ = false;
-    req_ = Request::None;
-    const bool wasPlaying = (state_ == State::Playing);
-    state_ = State::Finished;
-    if (wasPlaying && gui_) gui_->onGameAborted(text);
+    giveUp(text);
 }
 
 // Нефатальная: странное сообщение, сообщаем окну, но игру не прерываем
@@ -82,6 +95,7 @@ void NetworkClient::unexpected(const std::string& text) {
 // ======================= Приём сообщений =======================
 
 void NetworkClient::onLine(const std::string& line) {
+    if (heartbeat_) heartbeat_->onReceived(); // любое сообщение доказывает, что хост жив
     proto::DecodeResult r = proto::decode(line);
     if (!r.message) {
         fail("bad_message", "Хост прислал неразборчивое сообщение: " + r.error);
@@ -94,15 +108,25 @@ void NetworkClient::onClosed() {
     conn_ = nullptr;
     pendingMove_ = false;
     req_ = Request::None;
-    if (state_ == State::Connecting) {
-        state_ = State::Finished;
-        // Если хост объяснил причину отказа (error), окно её уже получило
-        if (!errorReceived_ && gui_) {
-            gui_->onError("connection_failed", "Не удалось подключиться к хосту");
-        }
-    } else if (state_ == State::Playing) {
-        state_ = State::Finished;
-        if (gui_) gui_->onGameAborted("Соединение с хостом потеряно"); // часть Б: пауза и возвращение
+    switch (state_) {
+        case State::Connecting:
+            cancelTimers();
+            state_ = State::Finished;
+            // Если хост объяснил причину отказа (error), окно её уже получило
+            if (!errorReceived_ && gui_) {
+                gui_->onError("connection_failed", "Не удалось подключиться к хосту");
+            }
+            break;
+        case State::Playing:
+            stopHeartbeat();
+            connectionLost();
+            break;
+        case State::Reconnecting:
+            cancelAttemptTimer();   // эта попытка не удалась
+            scheduleRetry();
+            break;
+        default:
+            break;
     }
 }
 
@@ -120,6 +144,7 @@ void NetworkClient::handle(const proto::Message& m) {
     } else if (const auto* x = std::get_if<proto::Error>(&m)) {
         errorReceived_ = true;
         if (gui_) gui_->onError(x->code, x->text);
+        if (state_ == State::Reconnecting) giveUp("Хост отказал в возвращении в партию: " + x->text);
     } else if (const auto* x = std::get_if<proto::UndoRequest>(&m)) {
         onUndoRequest(x->moveNo);
     } else if (std::holds_alternative<proto::UndoApplied>(m)) {
@@ -142,6 +167,10 @@ void NetworkClient::handle(const proto::Message& m) {
 }
 
 void NetworkClient::onWelcome(const proto::Welcome& m) {
+    if (state_ == State::Reconnecting) {
+        resumeAfterReconnect(m);
+        return;
+    }
     if (state_ != State::Connecting) {
         unexpected("Повторное приветствие от хоста");
         return;
@@ -165,6 +194,8 @@ void NetworkClient::onWelcome(const proto::Welcome& m) {
     moveCount_ = 0;
     pendingMove_ = false;
     state_ = State::Playing;
+    cancelAttemptTimer();   // таймаут подключения больше не нужен
+    startHeartbeat();
 
     if (gui_) {
         gui_->onGameStarted(mySymbol_);
@@ -376,4 +407,127 @@ void NetworkClient::onRestartDeclined() {
     if (req_ != Request::RestartByMe) return;
     req_ = Request::None;
     if (gui_) gui_->onRestartDeclined();
+}
+
+// ======================= Ping, возвращение, таймеры =======================
+
+// Подписаться на события соединения. События чужих (старых) соединений игнорируются.
+void NetworkClient::attach(IConnection* connection) {
+    conn_ = connection;
+    connection->setOnLine([this, connection](const std::string& line) {
+        if (connection == conn_) onLine(line);
+    });
+    connection->setOnClosed([this, connection] {
+        if (connection == conn_) onClosed();
+    });
+}
+
+void NetworkClient::startHeartbeat() {
+    if (heartbeat_) heartbeat_->start();
+}
+
+void NetworkClient::stopHeartbeat() {
+    if (heartbeat_) heartbeat_->stop();
+}
+
+// От хоста слишком долго ничего нет: считаем соединение потерянным
+void NetworkClient::onSilence() {
+    closeConnection();
+    connectionLost();
+}
+
+// Связь с хостом потеряна во время партии. Если есть таймеры и фабрика соединений,
+// пробуем вернуться, иначе сразу прерываем.
+void NetworkClient::connectionLost() {
+    if (state_ != State::Playing) return;
+    pendingMove_ = false;   // отправленный, но не подтверждённый ход мог потеряться
+    req_ = Request::None;
+    stopHeartbeat();
+    if (scheduler_ && factory_ && !token_.empty()) {
+        startReconnecting();
+    } else {
+        state_ = State::Finished;
+        if (gui_) gui_->onGameAborted("Соединение с хостом потеряно");
+    }
+}
+
+void NetworkClient::startReconnecting() {
+    state_ = State::Reconnecting;
+    if (gui_) gui_->onOpponentDisconnected(timing_.pauseMs / 1000); // окно считает отсчёт само
+    reconnectTimer_ = scheduler_->scheduleAfter(timing_.pauseMs, [this] {
+        reconnectTimer_ = 0;
+        giveUp("Не удалось вернуться в партию: хост не отвечает");
+    });
+    attemptReconnect();
+}
+
+// Одна попытка: новое соединение и hello с токеном
+void NetworkClient::attemptReconnect() {
+    retryTimer_ = 0;
+    if (state_ != State::Reconnecting) return;
+
+    IConnection* connection = factory_();
+    if (!connection) {
+        scheduleRetry();
+        return;
+    }
+    attach(connection);
+    proto::Hello hello;
+    hello.resumeToken = token_;
+    send(hello);
+
+    // Если хост не ответил за отведённое время, бросаем эту попытку и пробуем снова
+    connectTimer_ = scheduler_->scheduleAfter(timing_.connectTimeoutMs, [this] {
+        connectTimer_ = 0;
+        abandonAttempt();
+    });
+}
+
+void NetworkClient::abandonAttempt() {
+    if (state_ != State::Reconnecting) return;
+    closeConnection();
+    scheduleRetry();
+}
+
+void NetworkClient::scheduleRetry() {
+    if (state_ != State::Reconnecting || retryTimer_ != 0) return;
+    retryTimer_ = scheduler_->scheduleAfter(timing_.retryDelayMs, [this] { attemptReconnect(); });
+}
+
+// Хост принял нас обратно: тот же токен и та же сторона. Полное состояние партии придёт следом (sync).
+void NetworkClient::resumeAfterReconnect(const proto::Welcome& m) {
+    if (m.protocol != proto::kProtocolVersion || m.resumeToken != token_ || m.yourSymbol != mySymbol_) {
+        fail("bad_welcome", "Хост прислал приветствие, не подходящее к этой партии");
+        return;
+    }
+    cancelTimers();
+    state_ = State::Playing;
+    startHeartbeat();
+    if (gui_) gui_->onOpponentReconnected();
+}
+
+// Конец: возвращаться больше не будем. Окну сообщаем, что партия прервана.
+void NetworkClient::giveUp(const std::string& reason) {
+    cancelTimers();
+    closeConnection();
+    pendingMove_ = false;
+    req_ = Request::None;
+    const bool wasActive = (state_ == State::Playing || state_ == State::Reconnecting);
+    state_ = State::Finished;
+    if (wasActive && gui_) gui_->onGameAborted(reason);
+}
+
+void NetworkClient::cancelAttemptTimer() {
+    if (connectTimer_ != 0 && scheduler_) scheduler_->cancel(connectTimer_);
+    connectTimer_ = 0;
+}
+
+void NetworkClient::cancelTimers() {
+    stopHeartbeat();
+    cancelAttemptTimer();
+    if (!scheduler_) return;
+    if (reconnectTimer_ != 0) scheduler_->cancel(reconnectTimer_);
+    reconnectTimer_ = 0;
+    if (retryTimer_ != 0) scheduler_->cancel(retryTimer_);
+    retryTimer_ = 0;
 }

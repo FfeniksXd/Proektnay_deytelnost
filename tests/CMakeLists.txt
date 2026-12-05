@@ -65,3 +65,20 @@ gtest_discover_tests(discovery_tests)
 add_executable(qt_lan_tests test_qt_lan.cpp)
 target_link_libraries(qt_lan_tests PRIVATE session_qt session core GTest::gtest)
 add_test(NAME qt_lan_tests COMMAND qt_lan_tests)
+
+
+add_executable(qt_facades_tests test_qt_facades.cpp)
+
+
+target_link_libraries(qt_facades_tests
+    PRIVATE
+        session_qt
+        session
+        core
+        GTest::gtest
+)
+
+add_test(
+    NAME qt_facades_tests
+    COMMAND qt_facades_tests
+)

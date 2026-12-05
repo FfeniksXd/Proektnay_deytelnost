@@ -1,3 +1,4 @@
+
 // Проверка адаптеров Qt на НАСТОЯЩИХ сокетах (127.0.0.1): то, чего не умеет FakeLink.
 #include <gtest/gtest.h>
 #include "NetworkClient.h"
@@ -54,7 +55,7 @@ struct ServerRig {
     Recorder rec;
     std::vector<IConnection*> accepted;
     QtHostServer server{[this](IConnection& c) {
-        rec.attach(c);                 // обработчики ставим сразу, как это делает NetworkHost
+        rec.attach(c);
         accepted.push_back(&c);
     }};
     bool listening = false;
@@ -99,7 +100,7 @@ TEST(QtNetTest, TwoLinesInOneChunk) {
     QTcpSocket raw;
     ASSERT_TRUE(connectRaw(raw, rig.port()));
 
-    raw.write("one\ntwo\n");           // одним куском
+    raw.write("one\ntwo\n");
     ASSERT_TRUE(waitFor([&] { return rig.rec.lines.size() == 2; }));
     EXPECT_EQ(rig.rec.lines[0], "one");
     EXPECT_EQ(rig.rec.lines[1], "two");
@@ -113,7 +114,7 @@ TEST(QtNetTest, OneLineInTwoParts) {
 
     raw.write("par");
     raw.flush();
-    spin(100);                          // первая половина дошла, строка не закончена
+    spin(100);                         // первая половина дошла, строка не закончена
     EXPECT_TRUE(rig.rec.lines.empty());
     raw.write("tial\n");
     ASSERT_TRUE(waitFor([&] { return rig.rec.lines.size() == 1; }));
@@ -126,7 +127,7 @@ TEST(QtNetTest, TooLongLineWithoutNewlineClosesConnection) {
     QTcpSocket raw;
     ASSERT_TRUE(connectRaw(raw, rig.port()));
 
-    raw.write(QByteArray(5000, 'x'));   // длиннее лимита и без '\n'
+    raw.write(QByteArray(5000, 'x'));
     ASSERT_TRUE(waitFor([&] { return rig.rec.closed == 1; }));
     EXPECT_TRUE(rig.rec.lines.empty());
     EXPECT_TRUE(waitFor([&] { return raw.state() == QAbstractSocket::UnconnectedState; }));
@@ -168,7 +169,7 @@ TEST(QtNetTest, OurOwnCloseDoesNotNotify) {
     rig.accepted[0]->close();
     EXPECT_TRUE(waitFor([&] { return raw.state() == QAbstractSocket::UnconnectedState; }));
     spin(100);
-    EXPECT_EQ(rig.rec.closed, 0);       // контракт IConnection: после своего close() onClosed нет
+    EXPECT_EQ(rig.rec.closed, 0);
 }
 
 TEST(QtNetTest, CloseDeliversPendingDataFirst) {
@@ -178,7 +179,7 @@ TEST(QtNetTest, CloseDeliversPendingDataFirst) {
     ASSERT_TRUE(connectRaw(raw, rig.port()));
     ASSERT_TRUE(waitFor([&] { return !rig.accepted.empty(); }));
 
-    rig.accepted[0]->send("goodbye");   // как error перед закрытием отказанного клиента
+    rig.accepted[0]->send("goodbye");
     rig.accepted[0]->close();
     ASSERT_TRUE(waitFor([&] { return raw.state() == QAbstractSocket::UnconnectedState; }));
     EXPECT_EQ(raw.readAll(), QByteArray("goodbye\n"));
@@ -200,6 +201,7 @@ TEST(QtNetTest, SendAfterCloseIsIgnored) {
 TEST(QtNetTest, ManyShortConnectionsDoNotCrash) {
     ServerRig rig;
     ASSERT_TRUE(rig.listening);
+
     for (int i = 0; i < 20; ++i) {
         QTcpSocket raw;
         ASSERT_TRUE(connectRaw(raw, rig.port()));
@@ -208,8 +210,9 @@ TEST(QtNetTest, ManyShortConnectionsDoNotCrash) {
         raw.disconnectFromHost();
         spin(5);
     }
+
     ASSERT_TRUE(waitFor([&] { return rig.rec.closed == 20; }, 5000));
-    spin(50);                           // даём серверу удалить завершённые соединения
+    spin(50);
 }
 
 // ---------- Клиентская сторона ----------
@@ -230,8 +233,8 @@ TEST(QtNetTest, ClientReceivesLinesFromServer) {
     ServerRig rig;
     ASSERT_TRUE(rig.listening);
 
-    QtTcpConnection client;
     Recorder clientRec;
+    QtTcpConnection client;
     clientRec.attach(client);
     client.connectToHost("127.0.0.1", rig.port());
     ASSERT_TRUE(waitFor([&] { return !rig.accepted.empty(); }));
@@ -246,16 +249,16 @@ TEST(QtNetTest, ClientReceivesLinesFromServer) {
 TEST(QtNetTest, ConnectionRefusedIsReportedOnce) {
     quint16 deadPort = 0;
     {
-        ServerRig rig;                  // занимаем порт и тут же освобождаем: там никто не слушает
+        ServerRig rig;
         ASSERT_TRUE(rig.listening);
         deadPort = rig.port();
     }
-    QtTcpConnection client;
+
     Recorder rec;
+    QtTcpConnection client;
     rec.attach(client);
 
-    // На Windows отказ в подключении к закрытому порту сообщается не сразу (система повторяет
-    // попытки), поэтому ждём долго и печатаем, сколько это заняло.
+    // На Windows отказ в подключении к закрытому порту может сообщаться не сразу.
     QElapsedTimer refusedTimer;
     refusedTimer.start();
     client.connectToHost("127.0.0.1", deadPort);
@@ -268,11 +271,89 @@ TEST(QtNetTest, ConnectionRefusedIsReportedOnce) {
     EXPECT_FALSE(client.isOpen());
 }
 
+// ---------- Отложенное подключение ----------
+
+TEST(QtNetTest, ConnectIsDeferred) {
+    ServerRig rig;
+    ASSERT_TRUE(rig.listening);
+
+    // Адаптер берёт сокет во владение; указатель нужен только для проверки его состояния.
+    auto* socket = new QTcpSocket;
+    QtTcpConnection client(socket);
+
+    client.connectToHost("127.0.0.1", rig.port());
+
+    // До обработки событий настоящее подключение ещё не началось.
+    EXPECT_EQ(socket->state(), QAbstractSocket::UnconnectedState);
+    EXPECT_TRUE(client.isOpen());
+
+    ASSERT_TRUE(waitFor([&] { return !rig.accepted.empty(); }));
+    EXPECT_EQ(rig.accepted.size(), 1u);
+    EXPECT_EQ(socket->state(), QAbstractSocket::ConnectedState);
+}
+
+TEST(QtNetTest, RepeatedConnectIsIgnored) {
+    ServerRig first;
+    ServerRig second;
+    ASSERT_TRUE(first.listening);
+    ASSERT_TRUE(second.listening);
+
+    QtTcpConnection client;
+    client.connectToHost("127.0.0.1", first.port());
+    client.connectToHost("127.0.0.1", second.port());
+    client.send("hello");
+
+    // Повторный вызов не должен менять адрес первого подключения.
+    ASSERT_TRUE(waitFor([&] { return first.rec.lines.size() == 1; }));
+    spin(100);
+
+    EXPECT_EQ(first.rec.lines[0], "hello");
+    EXPECT_EQ(first.accepted.size(), 1u);
+    EXPECT_TRUE(second.accepted.empty());
+}
+
+TEST(QtNetTest, CloseBeforeDeferredConnect) {
+    ServerRig rig;
+    ASSERT_TRUE(rig.listening);
+
+    Recorder rec;
+    int finished = 0;
+    QtTcpConnection client;
+    rec.attach(client);
+    client.setOnFinished([&](QtTcpConnection*) { ++finished; });
+
+    client.connectToHost("127.0.0.1", rig.port());
+    client.close();
+    client.close();                     // повторное закрытие безвредно
+
+    spin(100);
+
+    EXPECT_FALSE(client.isOpen());
+    EXPECT_EQ(rec.closed, 0);
+    EXPECT_EQ(finished, 1);
+    EXPECT_TRUE(rig.accepted.empty());
+}
+
+TEST(QtNetTest, DestroyBeforeDeferredConnect) {
+    ServerRig rig;
+    ASSERT_TRUE(rig.listening);
+
+    {
+        QtTcpConnection client;
+        client.connectToHost("127.0.0.1", rig.port());
+    }
+
+    // Отложенный вызов не должен обращаться к уничтоженному адаптеру.
+    spin(100);
+    EXPECT_TRUE(rig.accepted.empty());
+}
+
 // ---------- Целая партия по настоящему TCP ----------
 
 TEST(QtNetTest, FullGameBetweenHostAndClientOverRealTcp) {
     NetworkHost* hostPtr = nullptr;
     QtHostServer server([&](IConnection& c) { hostPtr->acceptConnection(c); });
+
     HostOptions options;
     options.side = HostSide::X;
     options.makeToken = [] { return std::string("T1"); };
@@ -280,10 +361,10 @@ TEST(QtNetTest, FullGameBetweenHostAndClientOverRealTcp) {
     hostPtr = &host;
     ASSERT_TRUE(server.listen(0, QHostAddress::LocalHost));
 
-    QtTcpConnection connection;         // объявлено до клиента: должно пережить его
+    QtTcpConnection connection;
     NetworkClient client;
-    client.connect(connection);         // сначала обработчики и hello...
-    connection.connectToHost("127.0.0.1", server.port()); // ...потом само подключение
+    client.connect(connection);
+    connection.connectToHost("127.0.0.1", server.port());
 
     ASSERT_TRUE(waitFor([&] { return client.state() == NetworkClient::State::Playing; }));
     EXPECT_EQ(client.mySymbol(), Cell::O);
@@ -300,6 +381,7 @@ TEST(QtNetTest, FullGameBetweenHostAndClientOverRealTcp) {
 TEST(QtNetTest, SecondRealClientIsRefusedWhileGameInProgress) {
     NetworkHost* hostPtr = nullptr;
     QtHostServer server([&](IConnection& c) { hostPtr->acceptConnection(c); });
+
     HostOptions options;
     options.side = HostSide::X;
     NetworkHost host(kClassic, options);
@@ -312,17 +394,17 @@ TEST(QtNetTest, SecondRealClientIsRefusedWhileGameInProgress) {
     conn1.connectToHost("127.0.0.1", server.port());
     ASSERT_TRUE(waitFor([&] { return client1.state() == NetworkClient::State::Playing; }));
 
+    Gui gui2;
     QtTcpConnection conn2;
     NetworkClient client2;
-    Gui gui2;
     client2.setObserver(&gui2);
     client2.connect(conn2);
     conn2.connectToHost("127.0.0.1", server.port());
 
     ASSERT_TRUE(waitFor([&] { return client2.state() == NetworkClient::State::Finished; }));
-    ASSERT_EQ(gui2.errorCodes.size(), 1u);     // причина дошла до окна до закрытия соединения
+    ASSERT_EQ(gui2.errorCodes.size(), 1u);
     EXPECT_EQ(gui2.errorCodes[0], "game_in_progress");
-    EXPECT_EQ(client1.state(), NetworkClient::State::Playing);   // первая партия не пострадала
+    EXPECT_EQ(client1.state(), NetworkClient::State::Playing);
 }
 
 // ---------- Планировщик ----------
@@ -342,7 +424,7 @@ TEST(QtSchedulerTest, CancelPreventsFiring) {
     int fired = 0;
     const TimerId id = scheduler.scheduleAfter(30, [&] { ++fired; });
     scheduler.cancel(id);
-    scheduler.cancel(id);               // повторная отмена безвредна
+    scheduler.cancel(id);
     spin(150);
     EXPECT_EQ(fired, 0);
 }
@@ -353,7 +435,7 @@ TEST(QtSchedulerTest, TimersFireInOrderAndCanRescheduleThemselves) {
     scheduler.scheduleAfter(60, [&] { order.push_back(2); });
     scheduler.scheduleAfter(10, [&] {
         order.push_back(1);
-        scheduler.scheduleAfter(10, [&] { order.push_back(3); }); // из обработчика
+        scheduler.scheduleAfter(10, [&] { order.push_back(3); });
     });
     ASSERT_TRUE(waitFor([&] { return order.size() == 3; }));
     EXPECT_EQ(order[0], 1);

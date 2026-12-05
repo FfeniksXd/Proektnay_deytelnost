@@ -1,3 +1,4 @@
+
 #include "GameSession.h"
 #include "AIFactory.h"
 #include <utility>
@@ -22,6 +23,12 @@ GameSession::GameSession(GameMode mode, std::unique_ptr<IPlayer> playerX,
     : rules_(mode), board_(mode.boardSize),
       currentPlayer_(Cell::X), isGameOver_(false), winner_(std::nullopt), observer_(nullptr),
       playerX_(std::move(playerX)), playerO_(std::move(playerO)) {}
+
+GameSession::~GameSession() {
+    *alive_ = false;       // запоздалые ответы больше не должны обращаться к сессии
+    observer_ = nullptr;   // при уничтожении не уведомляем GUI
+    resetPending();
+}
 
 void GameSession::setObserver(IGameObserver* observer) {
     observer_ = observer;
@@ -81,11 +88,13 @@ void GameSession::advance() {
         waiting_ = true;
         const std::uint64_t id = ++requestId_;
         player->requestMove(board_, rules_, currentPlayer_,
-            [this, id](std::optional<Position> move) { onMoveReady(id, move); });
+            [this, id, alive = alive_](std::optional<Position> move) {
+                if (*alive) onMoveReady(id, move);
+            });
         // Ответил сразу: waiting_ уже false, цикл пойдёт дальше.
         // Ответит позже: сообщаем GUI, что игрок думает; цикл закончится,
         // а onMoveReady продолжит цепочку.
-        if (waiting_) setThinking(true); 
+        if (waiting_) setThinking(true);
     }
 
     advancing_ = false;
@@ -129,7 +138,7 @@ bool GameSession::makeHumanMove(Position p) {
 
     if (!applyMove(p)) return false;
 
-     //После хода человека даём ответить ИИ
+    // После хода человека даём ответить ИИ
     advance();
     return true;
 }

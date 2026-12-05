@@ -37,8 +37,11 @@ void QtTcpConnection::wire() {
 }
 
 void QtTcpConnection::connectToHost(const QString& host, quint16 port) {
-    if (state_ != State::Connecting) return;
-    socket_->connectToHost(host, port);
+    if (state_ != State::Connecting || connectRequested_) return;
+    connectRequested_ = true;
+    QTimer::singleShot(0, socket_, [this, alive = alive_, host, port] {
+        if (*alive && state_ == State::Connecting) socket_->connectToHost(host, port);
+    });
 }
 
 // ======================= IConnection =======================

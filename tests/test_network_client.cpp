@@ -344,8 +344,47 @@ TEST(NetworkClientTest, GameOverReachesTheWindow) {
     EXPECT_TRUE(client.isGameOver());
     ASSERT_TRUE(client.winner().has_value());
     EXPECT_EQ(*client.winner(), Cell::X);
+    EXPECT_EQ(client.currentPlayer(), Cell::X);
     EXPECT_FALSE(client.makeHumanMove({1, 1}));
 }
+TEST(NetworkClientTest, DrawKeepsLastPlayer) {
+    FakeLink link;
+    NetworkClient client;
+    Peer peer(link.a());
+    client.connect(link.b());
+    peer.send(welcome(Cell::O));
+    pump({&link});
+
+    peer.send(MoveApplied{1, Cell::X, {0, 0}});
+    peer.send(GameOver{std::nullopt});
+    pump({&link});
+
+    EXPECT_TRUE(client.isGameOver());
+    EXPECT_FALSE(client.winner().has_value());
+    EXPECT_EQ(client.currentPlayer(), Cell::X);
+}
+
+TEST(NetworkClientTest, MisereKeepsLastPlayerInsteadOfWinner) {
+    FakeLink link;
+    NetworkClient client;
+    Peer peer(link.a());
+    client.connect(link.b());
+
+    Welcome w = welcome(Cell::O);
+    w.mode.misere = true;
+    peer.send(w);
+    pump({&link});
+
+    peer.send(MoveApplied{1, Cell::X, {0, 0}});
+    peer.send(GameOver{Cell::O});
+    pump({&link});
+
+    EXPECT_TRUE(client.isGameOver());
+    ASSERT_TRUE(client.winner().has_value());
+    EXPECT_EQ(*client.winner(), Cell::O);
+    EXPECT_EQ(client.currentPlayer(), Cell::X);
+}
+
 
 TEST(NetworkClientTest, PingGetsPong) {
     FakeLink link;

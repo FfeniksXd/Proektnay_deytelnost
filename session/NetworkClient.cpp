@@ -243,6 +243,7 @@ void NetworkClient::onGameOver(const proto::GameOver& m) {
     gameOver_ = true;
     winner_ = m.winner;
     pendingMove_ = false;
+    currentPlayer_ = otherPlayer(currentPlayer_); // как у хоста: остаётся сделавший последний ход
     state_ = State::Finished;
     if (gui_) gui_->onGameOver(winner_);
 }

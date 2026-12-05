@@ -1,3 +1,4 @@
+
 #include <gtest/gtest.h>
 #include "GameSession.h"
 #include "RemotePlayer.h"
@@ -18,11 +19,15 @@ public:
         callback = std::move(onMove);
         ++requests;
     }
-    void cancel() override { ++cancels; }
+    void cancel() override {
+        ++cancels;
+        if (cancelCount) ++*cancelCount;
+    }
 
     MoveCallback callback;
     int requests = 0;
     int cancels = 0;
+    int* cancelCount = nullptr; // внешний счётчик, живущий дольше игрока
 };
 
 struct Recorder : IGameObserver {
@@ -61,7 +66,7 @@ TEST(AsyncSessionTest, StaleAnswerAfterUndoIsDiscarded) {
     s.requestUndo();                        // отмена, пока соперник «думает»
     EXPECT_EQ(filled(s.board()), 0);
     EXPECT_EQ(s.currentPlayer(), Cell::X);
-    EXPECT_EQ(m->cancels, cancelsBefore + 1); // игроку сообщили, что запрос больше не нужен
+    EXPECT_EQ(m->cancels, cancelsBefore + 1);
 
     stale(Position{1, 1});                  // запоздалый ответ на уже не существующую позицию
     EXPECT_EQ(filled(s.board()), 0);        // отброшен: ход не поставлен
@@ -72,8 +77,8 @@ TEST(AsyncSessionTest, StaleAnswerAfterUndoIsDiscarded) {
 TEST(AsyncSessionTest, ThinkingEventsForSlowPlayer) {
     auto manual = std::make_unique<ManualPlayer>();
     ManualPlayer* m = manual.get();
-    GameSession s(kClassic, nullptr, std::move(manual));
     Recorder rec;
+    GameSession s(kClassic, nullptr, std::move(manual));
     s.setObserver(&rec);
     s.start();
 
@@ -92,8 +97,8 @@ TEST(AsyncSessionTest, ThinkingEventsForSlowPlayer) {
 TEST(AsyncSessionTest, InvalidAnswerStallsInsteadOfHanging) {
     auto manual = std::make_unique<ManualPlayer>();
     ManualPlayer* m = manual.get();
-    GameSession s(kClassic, nullptr, std::move(manual));
     Recorder rec;
+    GameSession s(kClassic, nullptr, std::move(manual));
     s.setObserver(&rec);
     s.start();
 
@@ -103,6 +108,54 @@ TEST(AsyncSessionTest, InvalidAnswerStallsInsteadOfHanging) {
     ASSERT_EQ(rec.stalled.size(), 1u);
     EXPECT_EQ(rec.stalled[0], Cell::O);
     EXPECT_EQ(filled(s.board()), 1);        // доска не испорчена
+}
+
+TEST(AsyncSessionTest, DestructionCancelsPendingRequest) {
+    int cancels = 0;
+    int cancelsBefore = 0;
+    Recorder rec;
+
+    {
+        auto manual = std::make_unique<ManualPlayer>();
+        ManualPlayer* m = manual.get();
+        m->cancelCount = &cancels;
+
+        GameSession s(kClassic, nullptr, std::move(manual));
+        s.setObserver(&rec);
+        s.start();
+
+        ASSERT_TRUE(s.makeHumanMove({0, 0}));
+        ASSERT_EQ(m->requests, 1);
+        ASSERT_EQ(rec.thinking.size(), 1u);
+        cancelsBefore = cancels;
+    }
+
+    EXPECT_EQ(cancels, cancelsBefore + 1); // при уничтожении запрос отменён
+    EXPECT_EQ(rec.thinking.size(), 1u);    // уничтожение не уведомляет GUI
+}
+
+TEST(AsyncSessionTest, LateAnswerAfterDestructionIsIgnored) {
+    MoveCallback stale;
+    Recorder rec;
+
+    {
+        auto manual = std::make_unique<ManualPlayer>();
+        ManualPlayer* m = manual.get();
+        GameSession s(kClassic, nullptr, std::move(manual));
+        s.setObserver(&rec);
+        s.start();
+
+        ASSERT_TRUE(s.makeHumanMove({0, 0}));
+        stale = m->callback;               // ответ может пережить саму сессию
+    }
+
+    ASSERT_TRUE(static_cast<bool>(stale));
+    const auto thinkingBefore = rec.thinking;
+
+    stale(Position{1, 1});                 // сессия уже уничтожена
+
+    EXPECT_EQ(rec.thinking, thinkingBefore);
+    EXPECT_TRUE(rec.stalled.empty());
 }
 
 TEST(RemotePlayerTest, DeliversNetworkMoveToSession) {

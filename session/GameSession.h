@@ -1,3 +1,4 @@
+
 #pragma once
 #include "Board.h"
 #include "GameRules.h"
@@ -26,6 +27,7 @@ public:
     // Игроков можно передать готовыми (сетевой, тестовый): nullptr = ходит человек через GUI.
     // Сессия становится владельцем переданных игроков.
     GameSession(GameMode mode, std::unique_ptr<IPlayer> playerX, std::unique_ptr<IPlayer> playerO);
+    ~GameSession() override;
 
     // --- IGameController ---
     void setObserver(IGameObserver* observer) override;
@@ -72,6 +74,7 @@ private:
     bool stalled_ = false;         // игрок не смог дать валидный ход
     bool thinkingShown_ = false;   // GUI уже знает, что игрок думает
     Cell thinkingPlayer_ = Cell::X;
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true); // защита запоздалых ответов
 
     // Приватные вспомогательные методы
     IPlayer* currentAI() const;    // ИИ текущего игрока, или nullptr, если ходит человек

@@ -12,7 +12,8 @@ public:
     explicit GameBoard(QWidget* parent = nullptr);
 
     void reset(int width, int height);
-    void setCell(int row, int column, Cell value);
+    void display(int size, std::vector<Cell> cells);
+    Cell displayedCell(int row, int column) const;
 
 signals:
     void cellActivated(int row, int column);
@@ -26,7 +27,6 @@ protected:
 
 private:
     QRect gridRect() const;
-    bool contains(int row, int column) const;
     void activateSelection();
 
     int columns_ = 3;

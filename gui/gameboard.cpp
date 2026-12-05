@@ -4,6 +4,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <algorithm>
+#include <utility>
 
 GameBoard::GameBoard(QWidget* parent) : QWidget(parent), cells_(9, Cell::Empty) {
     setFocusPolicy(Qt::StrongFocus);
@@ -21,15 +22,17 @@ void GameBoard::reset(int width, int height) {
     update();
 }
 
-bool GameBoard::contains(int row, int column) const {
-    return row >= 0 && row < rows_ && column >= 0 && column < columns_;
+void GameBoard::display(int size, std::vector<Cell> cells) {
+    if (size != columns_ || size != rows_) {
+        columns_ = rows_ = size;
+        selectedRow_ = selectedColumn_ = 0;
+    }
+    cells_ = std::move(cells);
+    update();
 }
 
-void GameBoard::setCell(int row, int column, Cell value) {
-    if (contains(row, column)) {
-        cells_[row * columns_ + column] = value;
-        update();
-    }
+Cell GameBoard::displayedCell(int row, int column) const {
+    return cells_.at(row * columns_ + column);
 }
 
 QRect GameBoard::gridRect() const {

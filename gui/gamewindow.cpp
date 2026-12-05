@@ -1,20 +1,30 @@
 #include "gamewindow.h"
 #include "gameboard.h"
 
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QIntValidator>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QPainter>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QResizeEvent>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <utility>
 
 namespace {
 constexpr int minSide = 3;
 constexpr int maxSide = 20;
+
+int winLength(int size) {
+    return std::clamp(size - 1, 3, 5);
+}
 
 class Scanlines : public QWidget {
 public:
@@ -42,7 +52,7 @@ const char theme[] = R"(
     QLabel#title { font-size: 25px; font-weight: bold; }
     QLabel#sectionTitle, QLabel#status { font-size: 19px; font-weight: bold; }
     QLabel#hint { color: #7fc98d; font-size: 14px; }
-    QLineEdit, QPushButton {
+    QLineEdit, QPushButton, QComboBox {
         min-height: 27px;
         padding: 7px 10px;
         background: #08150d;
@@ -52,10 +62,16 @@ const char theme[] = R"(
     }
     QLineEdit { selection-background-color: #68e18b; selection-color: #060e09; }
     QPushButton { font-weight: bold; }
-    QPushButton:hover, QLineEdit:focus, QPushButton:focus { border-color: #a1ffad; }
+    QPushButton:hover, QLineEdit:focus, QPushButton:focus, QComboBox:focus { border-color: #a1ffad; }
     QPushButton:hover, QPushButton:focus { background: #12301e; }
     QPushButton:pressed { background: #295b39; }
-    QPushButton:disabled { color: #567b60; border-color: #334e3b; background: #09110c; }
+    QPushButton:disabled, QComboBox:disabled { color: #567b60; border-color: #334e3b; background: #09110c; }
+    QComboBox QAbstractItemView {
+        background: #08150d;
+        color: #99f5a9;
+        selection-background-color: #295b39;
+        selection-color: #c5ffd0;
+    }
     QRadioButton { spacing: 10px; font-size: 16px; padding: 3px 0; }
     QRadioButton::indicator {
         width: 14px;
@@ -114,30 +130,19 @@ QWidget* GameWindow::createSettings() {
     heading->setObjectName("sectionTitle");
     layout->addWidget(heading);
     layout->addSpacing(6);
-    layout->addWidget(new QLabel(tr("Размер поля"), sidebar));
-
-    auto* dimensions = new QHBoxLayout;
-    dimensions->setSpacing(16);
-    auto addDimension = [&](const QString& title) {
-        auto* column = new QVBoxLayout;
-        column->setSpacing(5);
-        auto* label = new QLabel(title, sidebar);
-        auto* input = new QLineEdit("3", sidebar);
-        input->setValidator(new QIntValidator(minSide, maxSide, input));
-        input->setMaxLength(2);
-        input->setToolTip(tr("От %1 до %2 клеток").arg(minSide).arg(maxSide));
-        input->setAccessibleName(title);
-        label->setBuddy(input);
-        column->addWidget(label);
-        column->addWidget(input);
-        dimensions->addLayout(column);
-        connect(input, &QLineEdit::textChanged, this, &GameWindow::updateSizePreview);
-        return input;
-    };
-    widthInput_ = addDimension(tr("Ширина"));
-    heightInput_ = addDimension(tr("Высота"));
-    layout->addLayout(dimensions);
+    auto* sizeLabel = new QLabel(tr("Размер поля"), sidebar);
+    sizeInput_ = new QLineEdit("3", sidebar);
+    sizeInput_->setObjectName("boardSize");
+    sizeInput_->setValidator(new QIntValidator(minSide, maxSide, sizeInput_));
+    sizeInput_->setMaxLength(2);
+    sizeInput_->setToolTip(tr("От %1 до %2 клеток на сторону").arg(minSide).arg(maxSide));
+    sizeInput_->setAccessibleName(sizeLabel->text());
+    sizeLabel->setBuddy(sizeInput_);
+    layout->addWidget(sizeLabel);
+    layout->addWidget(sizeInput_);
+    connect(sizeInput_, &QLineEdit::textChanged, this, &GameWindow::updateSizePreview);
     winLengthLabel_ = new QLabel(sidebar);
+    winLengthLabel_->setObjectName("winLength");
     layout->addWidget(winLengthLabel_);
 
     layout->addSpacing(8);
@@ -145,17 +150,38 @@ QWidget* GameWindow::createSettings() {
     auto* twoPlayers = new QRadioButton(tr("Два игрока"), sidebar);
     twoPlayers->setChecked(true);
     botMode_ = new QRadioButton(tr("С ботом"), sidebar);
+    botMode_->setObjectName("botMode");
     layout->addWidget(twoPlayers);
     layout->addWidget(botMode_);
 
+    auto* difficultyLabel = new QLabel(tr("Сложность"), sidebar);
+    difficulty_ = new QComboBox(sidebar);
+    difficulty_->setObjectName("botDifficulty");
+    difficulty_->addItem(tr("Легко"), 1);
+    difficulty_->addItem(tr("Средне"), 2);
+    difficulty_->addItem(tr("Сложно"), 3);
+    difficulty_->setEnabled(botMode_->isChecked());
+    difficultyLabel->setBuddy(difficulty_);
+    connect(botMode_, &QRadioButton::toggled, difficulty_, &QComboBox::setEnabled);
+    layout->addWidget(difficultyLabel);
+    layout->addWidget(difficulty_);
+
     layout->addSpacing(12);
     newGameButton_ = new QPushButton(tr("НОВАЯ ИГРА"), sidebar);
-    continueButton_ = new QPushButton(tr("ПРОДОЛЖИТЬ ИГРУ"), sidebar);
-    setContinueAvailable(false);
+    newGameButton_->setObjectName("newGame");
+    auto* continueButton = new QPushButton(tr("ПРОДОЛЖИТЬ ИГРУ"), sidebar);
+    continueButton->setEnabled(false);
+    continueButton->setToolTip(tr("Нет сохранённой партии"));
     connect(newGameButton_, &QPushButton::clicked, this, &GameWindow::startNewGame);
-    connect(continueButton_, &QPushButton::clicked, this, &GameWindow::continueRequested);
     layout->addWidget(newGameButton_);
-    layout->addWidget(continueButton_);
+    layout->addWidget(continueButton);
+
+    networkButton_ = new QPushButton(tr("ИГРА ПО СЕТИ"), sidebar);
+    networkButton_->setObjectName("networkGame");
+    networkButton_->setEnabled(false);
+    networkButton_->setToolTip(tr("В этой сборке сетевой модуль недоступен"));
+    connect(networkButton_, &QPushButton::clicked, this, &GameWindow::openNetworkDialog);
+    layout->addWidget(networkButton_);
     layout->addStretch();
     return sidebar;
 }
@@ -166,12 +192,33 @@ QWidget* GameWindow::createPlayArea() {
     layout->setContentsMargins(26, 22, 26, 20);
     layout->setSpacing(14);
 
-    statusLabel_ = new QLabel(tr("ПОЛЕ ГОТОВО"), playArea);
+    statusLabel_ = new QLabel(tr("НАЧНИТЕ НОВУЮ ИГРУ"), playArea);
     statusLabel_->setObjectName("status");
+    statusLabel_->setWordWrap(true);
     layout->addWidget(statusLabel_);
+    networkSideLabel_ = new QLabel(playArea);
+    networkSideLabel_->setObjectName("networkSide");
+    networkSideLabel_->hide();
+    layout->addWidget(networkSideLabel_);
     board_ = new GameBoard(playArea);
     connect(board_, &GameBoard::cellActivated, this, &GameWindow::cellActivated);
     layout->addWidget(board_, 1);
+
+    auto* actions = new QHBoxLayout;
+    undoButton_ = new QPushButton(tr("ОТМЕНИТЬ ХОД"), playArea);
+    restartButton_ = new QPushButton(tr("ПЕРЕЗАПУСК"), playArea);
+    undoButton_->setObjectName("undoMove");
+    restartButton_->setObjectName("restartGame");
+    undoButton_->setEnabled(false);
+    restartButton_->setEnabled(false);
+    connect(undoButton_, &QPushButton::clicked, this, &GameWindow::undoRequested);
+    connect(restartButton_, &QPushButton::clicked, this, &GameWindow::restartRequested);
+    actions->addStretch();
+    actions->addWidget(undoButton_);
+    actions->addWidget(restartButton_);
+    actions->addStretch();
+    layout->addLayout(actions);
+
     auto* hint = new QLabel(tr("↑ ↓ ← →  Выбор клетки     Enter  Ход"), playArea);
     hint->setObjectName("hint");
     hint->setAlignment(Qt::AlignCenter);
@@ -179,46 +226,111 @@ QWidget* GameWindow::createPlayArea() {
     return playArea;
 }
 
-bool GameWindow::hasValidSize() const {
-    return widthInput_->hasAcceptableInput() && heightInput_->hasAcceptableInput();
-}
-
-int GameWindow::winLength() const {
-    // Предварительное правило для интерфейса, пока не подключена игровая сессия.
-    const int shorterSide = std::min(widthInput_->text().toInt(), heightInput_->text().toInt());
-    return std::clamp(shorterSide - 1, 3, 5);
+int GameWindow::boardSize() const {
+    return sizeInput_->hasAcceptableInput() ? sizeInput_->text().toInt() : 0;
 }
 
 void GameWindow::updateSizePreview() {
-    const bool valid = hasValidSize();
+    const int size = boardSize();
     winLengthLabel_->setText(tr("В ряд для победы: %1")
-                                 .arg(valid ? QString::number(winLength()) : QStringLiteral("—")));
-    newGameButton_->setEnabled(valid);
+                                 .arg(size ? QString::number(winLength(size)) : QStringLiteral("—")));
+    newGameButton_->setEnabled(size > 0);
 }
 
 void GameWindow::startNewGame() {
-    if (!hasValidSize()) {
+    const int size = boardSize();
+    if (!size) {
         return;
     }
-    const int width = widthInput_->text().toInt();
-    const int height = heightInput_->text().toInt();
-    board_->reset(width, height);
+    board_->reset(size, size);
     showStatus(tr("ПОЛЕ ГОТОВО"));
+    emit newGameRequested(size, winLength(size), botMode_->isChecked(), difficulty_->currentData().toInt());
     board_->setFocus();
-    emit newGameRequested(width, height, winLength(), botMode_->isChecked());
 }
 
-void GameWindow::showCell(int row, int column, Cell value) {
-    board_->setCell(row, column, value);
+void GameWindow::openNetworkDialog() {
+    enum { Create = QDialog::Accepted + 1, Join };
+    const int size = boardSize();
+    QDialog dialog(this);
+    dialog.setObjectName("terminal");
+    dialog.setWindowTitle(tr("Игра по сети"));
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* form = new QFormLayout;
+    auto* address = new QLineEdit(&dialog);
+    address->setObjectName("networkAddress");
+    address->setPlaceholderText(tr("IP или имя компьютера"));
+    auto* port = new QLineEdit(QStringLiteral("45454"), &dialog);
+    port->setObjectName("networkPort");
+    auto portLocale = QLocale::c();
+    portLocale.setNumberOptions(QLocale::RejectGroupSeparator);
+    auto* portValidator = new QIntValidator(1, 65535, port);
+    portValidator->setLocale(portLocale);
+    port->setValidator(portValidator);
+    form->addRow(tr("Адрес соперника"), address);
+    form->addRow(tr("Порт"), port);
+    layout->addLayout(form);
+
+    auto* buttons = new QDialogButtonBox(&dialog);
+    auto* create = buttons->addButton(tr("Создать игру"), QDialogButtonBox::ActionRole);
+    create->setObjectName("hostNetworkGame");
+    auto* join = buttons->addButton(tr("Подключиться"), QDialogButtonBox::AcceptRole);
+    join->setObjectName("joinNetworkGame");
+    buttons->addButton(tr("Отмена"), QDialogButtonBox::RejectRole);
+    layout->addWidget(buttons);
+
+    if (!size) {
+        create->setToolTip(tr("Для создания игры укажите размер поля в главном окне"));
+    }
+    const auto updateButtons = [=] {
+        const bool validPort = port->hasAcceptableInput();
+        create->setEnabled(size > 0 && validPort);
+        join->setEnabled(validPort && !address->text().trimmed().isEmpty());
+    };
+    connect(address, &QLineEdit::textChanged, &dialog, updateButtons);
+    connect(port, &QLineEdit::textChanged, &dialog, updateButtons);
+    connect(create, &QPushButton::clicked, &dialog, [&dialog] { dialog.done(Create); });
+    connect(join, &QPushButton::clicked, &dialog, [&dialog] { dialog.done(Join); });
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    updateButtons();
+    address->setFocus();
+
+    const int choice = dialog.exec();
+    const auto portNumber = static_cast<quint16>(port->text().toUInt());
+    if (choice == Create) {
+        emit hostGameRequested(size, winLength(size), portNumber);
+    } else if (choice == Join) {
+        emit joinGameRequested(address->text().trimmed(), portNumber);
+    }
+}
+
+void GameWindow::showPosition(int size, std::vector<Cell> cells) {
+    board_->display(size, std::move(cells));
 }
 
 void GameWindow::showStatus(const QString& status) {
     statusLabel_->setText(status);
 }
 
-void GameWindow::setContinueAvailable(bool available) {
-    continueButton_->setEnabled(available);
-    continueButton_->setToolTip(available ? QString() : tr("Нет сохранённой партии"));
+void GameWindow::setBoardInteractive(bool enabled) {
+    board_->setEnabled(enabled);
+}
+
+void GameWindow::setUndoAvailable(bool enabled) {
+    undoButton_->setEnabled(enabled);
+}
+
+void GameWindow::setRestartAvailable(bool enabled) {
+    restartButton_->setEnabled(enabled);
+}
+
+void GameWindow::setNetworkAvailable() {
+    networkButton_->setEnabled(true);
+    networkButton_->setToolTip(QString());
+}
+
+void GameWindow::showNetworkSide(const QString& side) {
+    networkSideLabel_->setText(side.isEmpty() ? QString() : tr("Вы играете за %1").arg(side));
+    networkSideLabel_->setVisible(!side.isEmpty());
 }
 
 void GameWindow::resizeEvent(QResizeEvent* event) {

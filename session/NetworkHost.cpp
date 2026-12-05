@@ -249,7 +249,12 @@ void NetworkHost::onActiveLine(const std::string& line) {
     if (!r.message) {
         sendToClient(proto::Error{"bad_message", r.error});
         dropActive();
-        abortGame("Соперник прислал неразборчивое сообщение");
+
+        if (state_ == State::Finished) {
+            connectionLost();
+        } else {
+            abortGame("Соперник прислал неразборчивое сообщение");
+        }
         return;
     }
     const proto::Message& m = *r.message;
@@ -262,7 +267,12 @@ void NetworkHost::onActiveLine(const std::string& line) {
         // проверка живости (часть Б)
     } else if (std::holds_alternative<proto::Bye>(m)) {
         dropActive();
-        abortGame("Соперник вышел из игры");
+
+        if (state_ == State::Finished) {
+            connectionLost();
+        } else {
+            abortGame("Соперник вышел из игры");
+        }
     } else if (const proto::UndoRequest* u = std::get_if<proto::UndoRequest>(&m)) {
         onClientUndoRequest(u->moveNo);
     } else if (const proto::UndoResponse* u = std::get_if<proto::UndoResponse>(&m)) {
@@ -508,6 +518,7 @@ void NetworkHost::stopHeartbeat() {
 
 // От клиента слишком долго ничего нет: считаем соединение потерянным
 void NetworkHost::onSilence() {
+    if (!active_) return;
     dropActive();
     connectionLost();
 }
@@ -515,7 +526,16 @@ void NetworkHost::onSilence() {
 // Связь с клиентом пропала (закрыта или молчит). Если есть таймеры, ставим партию
 // на паузу и даём клиенту время вернуться, иначе сразу прерываем.
 void NetworkHost::connectionLost() {
-    if (state_ != State::Playing) return; // партия окончена или уже на паузе
+    // Партия уже закончилась, но теперь недоступен и перезапуск
+    if (state_ == State::Finished) {
+        if (session_ && session_->isGameOver() && gui_) {
+            gui_->onOpponentDisconnected(0);
+        }
+        return;
+    }
+
+    if (state_ != State::Playing) return;
+
     if (scheduler_) {
         enterPause();
     } else {

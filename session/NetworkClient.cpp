@@ -125,6 +125,9 @@ void NetworkClient::onClosed() {
             cancelAttemptTimer();   // эта попытка не удалась
             scheduleRetry();
             break;
+        case State::Finished:
+            connectionLost();
+            break;
         default:
             break;
     }
@@ -433,6 +436,7 @@ void NetworkClient::stopHeartbeat() {
 
 // От хоста слишком долго ничего нет: считаем соединение потерянным
 void NetworkClient::onSilence() {
+    if (!conn_) return;
     closeConnection();
     connectionLost();
 }
@@ -440,7 +444,20 @@ void NetworkClient::onSilence() {
 // Связь с хостом потеряна во время партии. Если есть таймеры и фабрика соединений,
 // пробуем вернуться, иначе сразу прерываем.
 void NetworkClient::connectionLost() {
+    // Партия уже закончилась, но теперь недоступен и перезапуск
+    if (state_ == State::Finished) {
+        pendingMove_ = false;
+        req_ = Request::None;
+        stopHeartbeat();
+
+        if (gameOver_ && gui_) {
+            gui_->onOpponentDisconnected(0);
+        }
+        return;
+    }
+
     if (state_ != State::Playing) return;
+
     pendingMove_ = false;   // отправленный, но не подтверждённый ход мог потеряться
     req_ = Request::None;
     stopHeartbeat();
@@ -509,13 +526,21 @@ void NetworkClient::resumeAfterReconnect(const proto::Welcome& m) {
 
 // Конец: возвращаться больше не будем. Окну сообщаем, что партия прервана.
 void NetworkClient::giveUp(const std::string& reason) {
+    const bool wasFinished = (conn_ && state_ == State::Finished && gameOver_);
+
     cancelTimers();
     closeConnection();
     pendingMove_ = false;
     req_ = Request::None;
+
     const bool wasActive = (state_ == State::Playing || state_ == State::Reconnecting);
     state_ = State::Finished;
-    if (wasActive && gui_) gui_->onGameAborted(reason);
+
+    if (wasActive && gui_) {
+        gui_->onGameAborted(reason);
+    } else if (wasFinished && gui_) {
+        gui_->onOpponentDisconnected(0);
+    }
 }
 
 void NetworkClient::cancelAttemptTimer() {

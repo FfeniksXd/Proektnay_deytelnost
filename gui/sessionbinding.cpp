@@ -1,10 +1,12 @@
 #include "sessionbinding.h"
 #include "gamewindow.h"
+#include "networkdialog.h"
 #include "GameSession.h"
-#include "NetworkClient.h"
-#include "NetworkHost.h"
-#include "QtHostServer.h"
-#include "QtTcpConnection.h"
+#include "HostedGame.h"
+#include "JoinedGame.h"
+
+#include <QMessageBox>
+#include <QPushButton>
 
 #include <algorithm>
 #include <utility>
@@ -18,140 +20,281 @@ QString symbol(Cell player) {
 SessionBinding::SessionBinding(GameWindow& window) : window_(window) {
     window_.setBoardInteractive(false);
     window_.setNetworkAvailable();
+    reconnectTimer_.setInterval(1000);
+    connect(&reconnectTimer_, &QTimer::timeout, this, &SessionBinding::showReconnectCountdown);
     connect(&window_, &GameWindow::newGameRequested, this,
             [this](int size, int length, bool againstBot, int difficulty) {
                 const SessionConfig config{{"Classic", size, length, false}, PlayerType::Human,
                                             againstBot ? PlayerType::AI : PlayerType::Human,
                                             difficulty};
-                attach(std::make_unique<GameSession>(config), true);
-                controller_->start();
+                clearSession();
+                localGame_ = std::make_unique<GameSession>(config);
+                bind(*localGame_);
+                localGame_->start();
             });
-    connect(&window_, &GameWindow::hostGameRequested, this, &SessionBinding::hostGame);
-    connect(&window_, &GameWindow::joinGameRequested, this, &SessionBinding::joinGame);
+    connect(&window_, &GameWindow::networkGameRequested, this, &SessionBinding::openNetworkDialog);
     connect(&window_, &GameWindow::cellActivated, this, [this](int row, int column) {
         if (controller_ && !controller_->makeHumanMove({row, column})) {
             window_.showStatus(QStringLiteral("ХОД НЕ ПРИНЯТ"));
         }
     });
     connect(&window_, &GameWindow::undoRequested, this, [this] {
-        if (controller_ && localActions_) {
+        if (controller_) {
             controller_->requestUndo();
         }
     });
     connect(&window_, &GameWindow::restartRequested, this, [this] {
-        if (controller_ && localActions_) {
+        if (controller_) {
             controller_->requestRestart();
         }
     });
 }
 
 SessionBinding::~SessionBinding() {
-    if (controller_) {
-        controller_->setObserver(nullptr);
-    }
+    clearSession();
 }
 
-void SessionBinding::attach(std::unique_ptr<IGameController> controller, bool localActions) {
+void SessionBinding::clearSession() {
+    dismissConsent();
+    reconnectTimer_.stop();
     if (controller_) {
         controller_->setObserver(nullptr);
     }
-    controller_ = std::move(controller);
-    hostServer_.reset();
-    clientConnection_.reset();
-    localActions_ = localActions;
+    controller_ = nullptr;
+    hostedGame_.reset();
+    joinedGame_.reset();
+    localGame_.reset();
+    phase_ = Phase::Stopped;
+    turn_ = Cell::X;
+    thinking_ = false;
+    hasMoves_ = false;
     networkSide_.reset();
     window_.showNetworkSide({});
-    window_.setUndoAvailable(false);
-    window_.setBoardInteractive(false);
-    window_.setRestartAvailable(localActions_);
-    if (!localActions_) {
-        window_.showStatus(QStringLiteral("ОЖИДАНИЕ ПАРТИИ"));
-    }
+    updateControls();
+}
+
+void SessionBinding::bind(IGameController& controller) {
+    controller_ = &controller;
+    phase_ = Phase::Waiting;
     controller_->setObserver(this);
 }
 
 const IGameController* SessionBinding::controller() const {
-    return controller_.get();
+    return controller_;
 }
 
-void SessionBinding::hostGame(int size, int winLength, quint16 port) {
-    auto host = std::make_unique<NetworkHost>(GameMode{"Classic", size, winLength, false});
-    auto server = std::make_unique<QtHostServer>([controller = host.get()](IConnection& connection) {
-        controller->acceptConnection(connection);
-    });
-    if (!server->listen(port)) {
-        window_.showStatus(tr("НЕ УДАЛОСЬ ОТКРЫТЬ ПОРТ %1: %2").arg(port).arg(server->errorString()));
+void SessionBinding::openNetworkDialog(int size, int winLength) {
+    NetworkDialog dialog(size, hostedGame_ ? hostedGame_->port() : 0, &window_);
+    const int choice = dialog.exec();
+    if (choice == NetworkDialog::Create) {
+        hostGame(size, winLength, dialog.gameName(), dialog.hostSide(), dialog.hostPort());
+    } else if (choice == NetworkDialog::Join) {
+        joinGame(dialog.address(), dialog.joinPort());
+    }
+}
+
+void SessionBinding::hostGame(int size, int winLength, const QString& name, HostSide side, quint16 port) {
+    if (hostedGame_ && hostedGame_->port() == port) {
+        clearSession();
+    }
+    auto game = std::make_unique<HostedGame>(GameMode{"Classic", size, winLength, false}, side);
+    if (!game->start(name, port)) {
+        window_.showStatus(tr("НЕ УДАЛОСЬ СОЗДАТЬ ПАРТИЮ · %1").arg(game->errorString()));
         return;
     }
 
-    attach(std::move(host), false);
-    hostServer_ = std::move(server);
+    clearSession();
+    hostedGame_ = std::move(game);
+    bind(*hostedGame_->controller());
     onBoardChanged(controller_->board());
-    window_.showStatus(tr("ОЖИДАНИЕ СОПЕРНИКА · ПОРТ %1").arg(port));
-    controller_->start();
+    const QString addresses = HostedGame::localAddresses().join(QStringLiteral(", "));
+    const QString waiting = tr("ОЖИДАНИЕ СОПЕРНИКА · ПОРТ %1").arg(hostedGame_->port());
+    window_.showStatus(addresses.isEmpty() ? waiting : waiting + tr("\nАдрес: %1").arg(addresses));
 }
 
 void SessionBinding::joinGame(const QString& address, quint16 port) {
-    auto client = std::make_unique<NetworkClient>();
-    auto* peer = client.get();
-    attach(std::move(client), false);
+    auto game = std::make_unique<JoinedGame>();
+    if (!game->connectToHost(address, port)) {
+        window_.showStatus(tr("НЕ УДАЛОСЬ НАЧАТЬ ПОДКЛЮЧЕНИЕ"));
+        return;
+    }
+    clearSession();
+    joinedGame_ = std::move(game);
+    bind(*joinedGame_->controller());
     onBoardChanged(controller_->board());
     window_.showStatus(tr("ПОДКЛЮЧЕНИЕ К %1:%2").arg(address).arg(port));
-    clientConnection_ = std::make_unique<QtTcpConnection>();
-    peer->connect(*clientConnection_);
-    clientConnection_->connectToHost(address, port);
 }
 
 void SessionBinding::onGameStarted(Cell yourSide) {
+    dismissConsent();
+    reconnectTimer_.stop();
+    phase_ = Phase::Playing;
     networkSide_ = yourSide;
     window_.showNetworkSide(symbol(yourSide));
 }
 
 void SessionBinding::onBoardChanged(const Board& board) {
     auto cells = board.cells();
-    const bool hasMoves = std::any_of(cells.begin(), cells.end(), [](Cell cell) {
+    hasMoves_ = std::any_of(cells.begin(), cells.end(), [](Cell cell) {
         return cell != Cell::Empty;
     });
-    window_.setUndoAvailable(localActions_ && hasMoves);
     window_.showPosition(board.size(), std::move(cells));
+    updateControls();
 }
 
 void SessionBinding::onTurnChanged(Cell player) {
-    window_.setBoardInteractive(!networkSide_ || *networkSide_ == player);
-    window_.showStatus(QStringLiteral("ХОД: %1").arg(symbol(player)));
+    turn_ = player;
+    thinking_ = false;
+    if (phase_ != Phase::Paused) {
+        phase_ = Phase::Playing;
+        showTurn();
+    }
+    updateControls();
 }
 
 void SessionBinding::onGameOver(std::optional<Cell> winner) {
-    if (hostServer_) {
-        hostServer_->close();
-    }
-    window_.setBoardInteractive(false);
+    phase_ = Phase::Finished;
+    dismissConsent();
+    updateControls();
     window_.showStatus(winner ? QStringLiteral("ПОБЕДИЛ: %1").arg(symbol(*winner))
                               : QStringLiteral("НИЧЬЯ"));
 }
 
 void SessionBinding::onThinkingChanged(Cell player, bool thinking) {
+    thinking_ = thinking;
+    updateControls();
+    if (phase_ != Phase::Playing) {
+        return;
+    }
     if (thinking) {
-        window_.setBoardInteractive(false);
         window_.showStatus(QStringLiteral("ОЖИДАНИЕ ХОДА: %1").arg(symbol(player)));
     } else {
-        onTurnChanged(controller_->currentPlayer());
+        showTurn();
     }
 }
 
 void SessionBinding::onPlayerStalled(Cell player) {
-    window_.setBoardInteractive(false);
+    phase_ = Phase::Finished;
+    updateControls();
     window_.showStatus(QStringLiteral("ИГРОК %1 НЕ СМОГ СДЕЛАТЬ ХОД").arg(symbol(player)));
 }
 
 void SessionBinding::onGameAborted(const std::string& reason) {
-    if (hostServer_) {
-        hostServer_->close();
-    }
-    window_.setBoardInteractive(false);
+    dismissConsent();
+    reconnectTimer_.stop();
+    phase_ = Phase::Stopped;
+    updateControls();
     window_.showStatus(QString::fromStdString(reason));
 }
 
 void SessionBinding::onError(const std::string&, const std::string& text) {
+    if (phase_ == Phase::Waiting) {
+        phase_ = Phase::Stopped;
+        updateControls();
+    }
     window_.showStatus(QStringLiteral("ОШИБКА: %1").arg(QString::fromStdString(text)));
+}
+
+void SessionBinding::updateControls() {
+    const bool playing = phase_ == Phase::Playing;
+    const bool actions = !consent_ && (playing || phase_ == Phase::Finished);
+    const bool myTurn = localGame_ || networkSide_ == turn_;
+    window_.setBoardInteractive(playing && !consent_ && !thinking_ && myTurn);
+    window_.setUndoAvailable(actions && hasMoves_ && (localGame_ || (playing && !myTurn)));
+    window_.setRestartAvailable(actions);
+}
+
+void SessionBinding::showTurn() {
+    window_.showStatus(tr("ХОД: %1").arg(symbol(turn_)));
+}
+
+void SessionBinding::onOpponentDisconnected(int secondsLeft) {
+    if (phase_ == Phase::Stopped) {
+        return;
+    }
+
+    dismissConsent();
+    if (phase_ == Phase::Finished) {
+        reconnectTimer_.stop();
+        phase_ = Phase::Stopped;
+        updateControls();
+        return;
+    }
+
+    phase_ = Phase::Paused;
+    thinking_ = false;
+    reconnectSeconds_ = secondsLeft;
+    reconnectElapsed_.start();
+    showReconnectCountdown();
+    reconnectTimer_.start();
+    updateControls();
+}
+
+void SessionBinding::showReconnectCountdown() {
+    const auto remaining = std::max<qint64>(0, reconnectSeconds_ - reconnectElapsed_.elapsed() / 1000);
+    window_.showStatus(tr("ОЖИДАНИЕ ВОССТАНОВЛЕНИЯ СВЯЗИ · %1 с").arg(remaining));
+}
+
+void SessionBinding::onOpponentReconnected() {
+    reconnectTimer_.stop();
+    thinking_ = false;
+    if (joinedGame_) {
+        // The client receives the authoritative board after the reconnect event.
+        phase_ = Phase::Waiting;
+        window_.showStatus(tr("СВЯЗЬ ВОССТАНОВЛЕНА · ОБНОВЛЕНИЕ ПОЛЯ"));
+    } else {
+        phase_ = Phase::Playing;
+        showTurn();
+    }
+    updateControls();
+}
+
+void SessionBinding::onUndoRequested() {
+    askForConsent(tr("Отмена хода"), tr("Соперник просит отменить свой последний ход."),
+                  &IGameController::respondToUndo);
+}
+
+void SessionBinding::onUndoDeclined() {
+    window_.showStatus(tr("ОТМЕНА ХОДА ОТКЛОНЕНА · ХОД: %1").arg(symbol(turn_)));
+}
+
+void SessionBinding::onRestartRequested() {
+    askForConsent(tr("Перезапуск"), tr("Соперник предлагает начать партию заново."),
+                  &IGameController::respondToRestart);
+}
+
+void SessionBinding::onRestartDeclined() {
+    if (phase_ == Phase::Finished) {
+        window_.showStatus(tr("ПЕРЕЗАПУСК ОТКЛОНЁН · ПАРТИЯ ОКОНЧЕНА"));
+    } else {
+        window_.showStatus(tr("ПЕРЕЗАПУСК ОТКЛОНЁН · ХОД: %1").arg(symbol(turn_)));
+    }
+}
+
+void SessionBinding::askForConsent(const QString& title, const QString& text, RequestResponse respond) {
+    dismissConsent();
+    auto* box = new QMessageBox(QMessageBox::Question, title, text, QMessageBox::NoButton, &window_);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setObjectName("networkConsent");
+    auto* accept = box->addButton(tr("Согласиться"), QMessageBox::AcceptRole);
+    accept->setObjectName("acceptNetworkRequest");
+    auto* decline = box->addButton(tr("Отклонить"), QMessageBox::RejectRole);
+    decline->setObjectName("declineNetworkRequest");
+    box->setDefaultButton(decline);
+    connect(box, &QMessageBox::finished, this, [this, box, accept, respond] {
+        consent_.clear();
+        (controller_->*respond)(box->clickedButton() == accept);
+        updateControls();
+    });
+    consent_ = box;
+    updateControls();
+    box->open();
+}
+
+void SessionBinding::dismissConsent() {
+    if (consent_) {
+        disconnect(consent_, nullptr, this, nullptr);
+        consent_->close();
+        consent_.clear();
+    }
 }

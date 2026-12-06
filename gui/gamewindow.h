@@ -28,8 +28,7 @@ public:
 
 signals:
     void newGameRequested(int size, int winLength, bool againstBot, int difficulty);
-    void hostGameRequested(int size, int winLength, quint16 port);
-    void joinGameRequested(const QString& address, quint16 port);
+    void networkGameRequested(int size, int winLength);
     void cellActivated(int row, int column);
     void undoRequested();
     void restartRequested();
@@ -43,7 +42,6 @@ private:
     int boardSize() const;
     void updateSizePreview();
     void startNewGame();
-    void openNetworkDialog();
 
     QLineEdit* sizeInput_ = nullptr;
     QLabel* winLengthLabel_ = nullptr;

@@ -82,3 +82,8 @@ add_test(
     NAME qt_facades_tests
     COMMAND qt_facades_tests
 )
+
+# Тесты игрового ядра
+add_executable(core_tests core_Tests.cpp)
+target_link_libraries(core_tests PRIVATE core GTest::gtest_main)
+gtest_discover_tests(core_tests)

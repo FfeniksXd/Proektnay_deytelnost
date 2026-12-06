@@ -4,7 +4,7 @@
 GameRules::GameRules(GameMode mode) : mode_(mode) {
     // Нельзя выиграть, построив 1 или 0 в ряд
     if (mode_.winLength <= 1) {
-        mode_.winLength = 3; 
+        mode_.winLength = mode_.boardSize; 
     }
     // Если нужная длина больше поля, победа невозможна (обрабатывается в winner)
 }

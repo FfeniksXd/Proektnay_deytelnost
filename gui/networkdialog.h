@@ -37,6 +37,7 @@ private:
     QSpinBox* hostPort_ = nullptr;
     QLineEdit* address_ = nullptr;
     QSpinBox* joinPort_ = nullptr;
+    QLineEdit* gameSearch_ = nullptr;
     QListWidget* games_ = nullptr;
     QLabel* searchStatus_ = nullptr;
     LanGameCatalog catalog_;

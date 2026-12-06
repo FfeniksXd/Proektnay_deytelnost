@@ -45,8 +45,10 @@ NetworkDialog::NetworkDialog(int boardSize, quint16 hostedPort, QWidget* parent)
         if (tabs->currentWidget() != joinPage) {
             catalog_.stop();
         } else if (catalog_.start()) {
+            gameSearch_->setEnabled(true);
             refreshGames();
         } else {
+            gameSearch_->setEnabled(false);
             searchStatus_->setText(tr("Поиск недоступен. %1").arg(catalog_.errorString()));
         }
     });
@@ -93,6 +95,14 @@ QWidget* NetworkDialog::createHostPage(int boardSize) {
 QWidget* NetworkDialog::createJoinPage() {
     auto* page = new QWidget;
     auto* layout = new QVBoxLayout(page);
+    auto* searchForm = new QFormLayout;
+    gameSearch_ = new QLineEdit(page);
+    gameSearch_->setObjectName("lanGameSearch");
+    gameSearch_->setPlaceholderText(tr("Часть названия партии"));
+    gameSearch_->setClearButtonEnabled(true);
+    searchForm->addRow(tr("Поиск по названию"), gameSearch_);
+    layout->addLayout(searchForm);
+
     searchStatus_ = new QLabel(tr("Поиск игр в локальной сети…"), page);
     searchStatus_->setTextFormat(Qt::PlainText);
     searchStatus_->setWordWrap(true);
@@ -101,6 +111,7 @@ QWidget* NetworkDialog::createJoinPage() {
     games_->setObjectName("lanGames");
     games_->setAccessibleName(tr("Доступные партии в локальной сети"));
     layout->addWidget(games_, 1);
+    connect(gameSearch_, &QLineEdit::textChanged, this, &NetworkDialog::refreshGames);
 
     auto* form = new QFormLayout;
     address_ = new QLineEdit(page);
@@ -138,8 +149,15 @@ QWidget* NetworkDialog::createJoinPage() {
 }
 
 void NetworkDialog::refreshGames() {
+    const auto* selected = games_->currentItem();
+    const QString currentAddress = address_->text().trimmed();
+    const int currentPort = joinPort_->value();
+    const bool usingSelection = selected && selected->data(Qt::UserRole).toString() == currentAddress
+        && selected->data(Qt::UserRole + 1).toInt() == currentPort;
+    const QString query = gameSearch_->text().trimmed();
+
     games_->clear();
-    for (const auto& game : catalog_.games()) {
+    for (const auto& game : catalog_.findByName(query.toStdString())) {
         const auto address = QString::fromStdString(game.address);
         if (!game.open || isOwnGame(address, game.port)) {
             continue;
@@ -149,9 +167,20 @@ void NetworkDialog::refreshGames() {
         item->setToolTip(tr("%1, порт %2").arg(address).arg(game.port));
         item->setData(Qt::UserRole, address);
         item->setData(Qt::UserRole + 1, game.port);
+        if (usingSelection && address == currentAddress && game.port == currentPort) {
+            games_->setCurrentItem(item);
+        }
     }
-    searchStatus_->setText(games_->count() == 0 ? tr("Поиск игр в локальной сети…")
-                                               : tr("Выберите игру из списка"));
+    if (usingSelection && !games_->currentItem()) {
+        address_->clear();
+    }
+
+    if (games_->count() > 0) {
+        searchStatus_->setText(tr("Выберите игру из списка"));
+    } else {
+        searchStatus_->setText(query.isEmpty() ? tr("Поиск игр в локальной сети…")
+                                              : tr("Партии с таким названием не найдены"));
+    }
 }
 
 bool NetworkDialog::isOwnGame(const QString& address, int port) const {

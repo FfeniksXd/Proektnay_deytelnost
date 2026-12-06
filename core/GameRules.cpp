@@ -2,7 +2,7 @@
 
 // Конструктор: сохраняем настройки игры
 GameRules::GameRules(GameMode mode) : mode_(mode) {
-    // ЗАЩИТА ОТ АБСУРДА: Нельзя выиграть, построив 1 или 0 в ряд
+    // Нельзя выиграть, построив 1 или 0 в ряд
     if (mode_.winLength <= 1) {
         mode_.winLength = 3; 
     }
@@ -14,7 +14,7 @@ const GameMode& GameRules::mode() const {
 }
 
 bool GameRules::isValidMove(const Board& board, Position p) const {
-    // ЗАЩИТА: Проверяем границы до того, как обращаться к доске
+    // Проверяем границы до того, как обращаться к доске
     if (p.row < 0 || p.row >= board.size() || p.col < 0 || p.col >= board.size()) {
         return false;
     }
@@ -34,19 +34,26 @@ std::optional<Cell> GameRules::winner(const Board& board) const {
 
     std::optional<Cell> lineBuilder = std::nullopt;
 
+    // Сканируем доску сверху вниз
     for (int r = 0; r < size; ++r) {
+        // Сканируем слева направо в текущей строке
         for (int c = 0; c < size; ++c) {
             Cell current = board.get(r, c);
-            if (current == Cell::Empty) continue;
+            if (current == Cell::Empty) continue; // Пропускаем пустые клетки
 
+            // Проверяем все 4 направления из текущей клетки
             for (int d = 0; d < 4; ++d) {
-                int count = 1;
+                int count = 1; // Текущая клетка уже считается
+                
+                // Шагаем вперед по выбранному направлению до нужной длины
                 for (int step = 1; step < winLen; ++step) {
                     int nr = r + dr[d] * step;
                     int nc = c + dc[d] * step;
 
+                    // Если вышли за пределы поля — прерываем этот шаг
                     if (nr < 0 || nr >= size || nc < 0 || nc >= size) break;
 
+                    // Если клетка совпадает — плюс один к счету, иначе линия прервалась
                     if (board.get(nr, nc) == current) {
                         count++;
                     } else {
@@ -54,40 +61,44 @@ std::optional<Cell> GameRules::winner(const Board& board) const {
                     }
                 }
 
+                // Если набрали нужное количество в ряд — запоминаем победителя
                 if (count >= winLen) {
                     lineBuilder = current;
-                    break;
+                    break; // Выходим из перебора направлений
                 }
             }
-            if (lineBuilder.has_value()) break;
+            if (lineBuilder.has_value()) break; // Выходим из цикла колонок
         }
-        if (lineBuilder.has_value()) break;
+        if (lineBuilder.has_value()) break; // Выходим из цикла строк
     }
-
+    
     if (!lineBuilder.has_value()) {
         return std::nullopt;
     }
-
+    
+    // Инверсия результата для режима мизер
     if (mode_.misere) {
         return (lineBuilder.value() == Cell::X) ? Cell::O : Cell::X;
     }
-
     return lineBuilder;
 }
 
 bool GameRules::isDraw(const Board& board) const {
+
     if (winner(board).has_value()) {
         return false;
     }
 
+    // Проходим по всей доске в поисках пустой клетки
     for (int r = 0; r < board.size(); ++r) {
         for (int c = 0; c < board.size(); ++c) {
             if (board.get(r, c) == Cell::Empty) {
-                return false; 
+                return false; // Нашли пустую клетку — игра еще идет
             }
         }
     }
-    return true;
+
+    return true; // Пустых клеток нет — ничья
 }
 
 bool GameRules::isGameOver(const Board& board) const {

@@ -135,6 +135,23 @@ TEST(GameRulesTest, WonGameIsNotDraw) {
     EXPECT_FALSE(rules.isDraw(board));
 }
 
+// Проверка, что победа на ПОЛНОЙ доске не считается ничьей
+TEST(GameRulesTest, WinOnFullBoardIsNotDraw) {
+    GameMode mode{"Classic", 3, 3, false};
+    GameRules rules(mode);
+    Board board(3);
+    
+    // X выигрывает по верхней строке, а остальная доска забита
+    board.set(0, 0, Cell::X); board.set(0, 1, Cell::X); board.set(0, 2, Cell::X);
+    board.set(1, 0, Cell::O); board.set(1, 1, Cell::O); board.set(1, 2, Cell::X);
+    board.set(2, 0, Cell::O); board.set(2, 1, Cell::X); board.set(2, 2, Cell::O);
+    
+    ASSERT_TRUE(rules.winner(board).has_value()); // Победитель есть
+    EXPECT_EQ(rules.winner(board).value(), Cell::X);
+    
+    EXPECT_FALSE(rules.isDraw(board)); 
+}
+
 // ==========================================
 // ГРУППА 5: Ложные срабатывания и настройки
 // ==========================================
@@ -166,7 +183,7 @@ TEST(GameRulesTest, CustomWinLengthOnBigBoard) {
 }
 
 // ==========================================
-// ГРУППА 6: ЗАЩИТА ОТ ДУРАКА (Новые тесты)
+// ГРУППА 6: ЗАЩИТА ОТ ДУРАКА
 // ==========================================
 
 TEST(GameRulesTest, OutOfBoundsMove_ShouldNotCrash) {

@@ -1,14 +1,16 @@
+#include "gamewindow.h"
+#ifdef TICTACTOE_WITH_SESSION
+#include "sessionbinding.h"
+#endif
+
 #include <QApplication>
-#include <QLabel>
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
-    
-    // Временная заглушка 
-    QLabel label("TicTacToe skeleton works!");
-    label.resize(400, 200);
-    label.setAlignment(Qt::AlignCenter);
-    label.show();
-    
+    GameWindow window;
+#ifdef TICTACTOE_WITH_SESSION
+    SessionBinding binding(window);
+#endif
+    window.show();
     return app.exec();
 }

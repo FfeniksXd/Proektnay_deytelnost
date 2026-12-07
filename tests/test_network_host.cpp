@@ -122,15 +122,21 @@ TEST(NetworkHostTest, WelcomeComesBeforeAnyMove) {
 }
 
 TEST(NetworkHostTest, RandomSideUsesCoinFlip) {
-    FakeLink link;
-    HostOptions o;
-    o.side = HostSide::Random;
-    o.coinFlip = [] { return false; };          // false = хост играет за O
-    NetworkHost host(kClassic, o);
-    TestClient client(link.b());
-    connect(host, link, client);
-
-    EXPECT_EQ(client.last<Welcome>()->yourSymbol, Cell::X);
+    for (bool hostIsX : {false, true}) {
+        SCOPED_TRACE(hostIsX);
+        FakeLink link;
+        HostOptions o;
+        o.side = HostSide::Random;
+        int calls = 0;
+        o.coinFlip = [&] { ++calls; return hostIsX; };
+        NetworkHost host(kClassic, o);
+        TestClient client(link.b());
+        connect(host, link, client);
+        auto welcome = client.last<Welcome>();
+        ASSERT_TRUE(welcome);
+        EXPECT_EQ(welcome->yourSymbol, hostIsX ? Cell::O : Cell::X);
+        EXPECT_EQ(calls, 1);
+    }
 }
 
 TEST(NetworkHostTest, ClientMovesFirstWhenItPlaysX) {

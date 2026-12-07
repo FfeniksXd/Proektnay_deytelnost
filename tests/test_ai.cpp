@@ -5,6 +5,7 @@
 #include "MediumAI.h"
 #include "HardAI.h"
 #include "GameSession.h"
+#include "AIFactory.h"
 #include <memory>
 #include <chrono>
 #include <thread>
@@ -196,21 +197,36 @@ TEST(HardAITest, CreatesWinningFork) {
 }
 
 TEST(HardAITest, BlocksOpponentFork) {
-    GameMode mode{"Classic", 3, 3, false};
-    GameRules rules(mode);
+    GameRules rules({"Classic", 3, 3, false});
     Board board(3);
     HardAI ai;
-    
-    // Угроза вилки. Человек (X) в центре и в углу.
-    // Бот (O) ДОЛЖЕН сыграть на край (0,1) или (1,0), чтобы не дать X занять второй угол.
-    board.set(1, 1, Cell::X);
+
+    // X в противоположных углах. Если O занимает другой угол, X может
+    // создать две угрозы. Любая сторона квадрата позволяет защититься.
     board.set(0, 0, Cell::X);
-    board.set(0, 2, Cell::O); 
-    
-    Position move = getAIMove(ai, board, rules, Cell::O);
-    
-    // Бот не должен идти в свободные углы. Он должен занять край.
-    EXPECT_TRUE((move.row == 0 && move.col == 1) || (move.row == 1 && move.col == 0));
+    board.set(2, 2, Cell::X);
+    board.set(1, 1, Cell::O);
+
+    const Position move = getAIMove(ai, board, rules, Cell::O);
+    ASSERT_TRUE(rules.isValidMove(board, move));
+    EXPECT_EQ((move.row + move.col) % 2, 1)
+        << "Expected an edge, got (" << move.row << ", " << move.col << ")";
+}
+
+TEST(AIIntegrationTest, FindsWinningFourthMarkForEitherSide) {
+    GameRules rules({"Classic", 4, defaultWinLength(4), false});
+    for (Cell side : {Cell::X, Cell::O}) {
+        Board board(4);
+        for (int col = 0; col < 3; ++col) board.set(0, col, side);
+        ASSERT_FALSE(rules.winner(board));
+        for (int difficulty : {2, 3}) {
+            SCOPED_TRACE(difficulty);
+            auto ai = createAI(difficulty);
+            const Position move = getAIMove(*ai, board, rules, side);
+            EXPECT_EQ(move.row, 0);
+            EXPECT_EQ(move.col, 3);
+        }
+    }
 }
 
 // =========================================================================

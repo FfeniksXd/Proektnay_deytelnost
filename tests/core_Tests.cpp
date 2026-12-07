@@ -294,3 +294,38 @@ TEST(GameRulesTest, WinLengthOne_ShouldBeFixedToThree) {
     // На поле 3х3 должно быть 3 в ряд, а не 1
     EXPECT_FALSE(rules.winner(board).has_value());
 }
+
+TEST(GameRulesTest, DefaultWinLengthAllSupportedSizes) {
+    for (int n = 3; n <= 20; ++n) {
+        SCOPED_TRACE(n);
+        const int expected = n == 3 ? 3 : n <= 5 ? 4 : 5;
+        ASSERT_EQ(defaultWinLength(n), expected);
+        GameRules rules({"Classic", n, defaultWinLength(n), false});
+        Board board(n);
+        for (int col = 0; col < expected - 1; ++col) board.set(0, col, Cell::X);
+        EXPECT_FALSE(rules.winner(board));
+        board.set(0, expected - 1, Cell::X);
+        EXPECT_EQ(rules.winner(board), Cell::X);
+    }
+}
+
+TEST(GameRulesTest, FourByFourRequiresFourForBothSidesInAllDirections) {
+    GameRules rules({"Classic", 4, defaultWinLength(4), false});
+    const Position lines[][4] = {{{0,0},{0,1},{0,2},{0,3}}, {{0,1},{1,1},{2,1},{3,1}},
+                                  {{0,0},{1,1},{2,2},{3,3}}, {{0,3},{1,2},{2,1},{3,0}}};
+    for (Cell side : {Cell::X, Cell::O}) {
+        for (const auto& line : lines) {
+            Board board(4);
+            for (int i = 0; i < 3; ++i) board.set(line[i].row, line[i].col, side);
+            EXPECT_FALSE(rules.isGameOver(board));
+            board.set(line[3].row, line[3].col, side);
+            EXPECT_EQ(rules.winner(board), side);
+            EXPECT_FALSE(rules.isDraw(board));
+        }
+    }
+    const char* draw[] = {"XXOO","OOXX","XXOO","OOXX"};
+    Board board(4);
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c) board.set(r,c,draw[r][c] == 'X' ? Cell::X : Cell::O);
+    EXPECT_TRUE(rules.isDraw(board));
+}

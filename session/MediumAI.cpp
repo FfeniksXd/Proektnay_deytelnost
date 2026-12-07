@@ -21,6 +21,7 @@ void MediumAI::requestMove(const Board& board, const GameRules& rules,
     // ИИ проверяет каждую пустую клетку: "Если я поставлю сюда 
     // свой символ, соберу ли я линию?"
     // =========================================================
+    std::vector<Position> safeMoves;
     for (Position p : cells) {
         Board tempBoard = board;               // Копируем доску
         tempBoard.set(p.row, p.col, self);     // Пробуем поставить свой символ
@@ -31,6 +32,9 @@ void MediumAI::requestMove(const Board& board, const GameRules& rules,
         if (win.has_value() && win.value() == self) {
             onMove(p); // Делаем этот победный ход
             return;
+        }
+        if (rules.mode().misere && !win) {
+            safeMoves.push_back(p);
         }
     }
 
@@ -57,5 +61,6 @@ void MediumAI::requestMove(const Board& board, const GameRules& rules,
     // Если ни я, ни он не выигрывают следующим ходом, 
     // просто занимаем случайную клетку.
     // =========================================================
-    onMove(randomEmptyCell(board));
+    // В мизере случайный ход не должен завершать свою линию, пока есть выход.
+    onMove(randomPosition(safeMoves.empty() ? cells : safeMoves));
 }

@@ -15,12 +15,15 @@ std::vector<Position> emptyCells(const Board& board) {
 }
 
 std::optional<Position> randomEmptyCell(const Board& board) {
-    std::vector<Position> cells = emptyCells(board);
-    if (cells.empty()) {
-        return std::nullopt; // ходов нет
+    return randomPosition(emptyCells(board));
+}
+
+std::optional<Position> randomPosition(const std::vector<Position>& positions) {
+    if (positions.empty()) {
+        return std::nullopt;
     }
 
     static std::mt19937 gen(std::random_device{}());
-    std::uniform_int_distribution<std::size_t> dis(0, cells.size() - 1);
-    return cells[dis(gen)];
+    std::uniform_int_distribution<std::size_t> dis(0, positions.size() - 1);
+    return positions[dis(gen)];
 }

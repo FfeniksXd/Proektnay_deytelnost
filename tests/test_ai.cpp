@@ -131,10 +131,33 @@ TEST(MediumAITest, RespectsMisereMode) {
     board.set(0, 1, Cell::X);
     board.set(1, 1, Cell::O);
     
-    Position move = getAIMove(ai, board, rules, Cell::X);
-    
-    // Бот НЕ ДОЛЖЕН идти в (0,2), потому что это самоубийство
-    EXPECT_FALSE(move.row == 0 && move.col == 2);
+    board.set(2, 1, Cell::O);
+
+    for (int attempt = 0; attempt < 32; ++attempt) {
+        const Position move = getAIMove(ai, board, rules, Cell::X);
+        ASSERT_TRUE(rules.isValidMove(board, move));
+        Board afterMove = board;
+        afterMove.set(move.row, move.col, Cell::X);
+        EXPECT_NE(rules.winner(afterMove), Cell::O);
+    }
+}
+
+TEST(MediumAITest, TakesOnlyLegalMoveInMisereEvenIfItLoses) {
+    GameRules rules({"Misere", 3, 3, true});
+    Board board(3);
+    const char* rows[] = {"XX.", "OOX", "XOO"};
+    for (int row = 0; row < 3; ++row) {
+        for (int col = 0; col < 3; ++col) {
+            if (rows[row][col] == 'X') board.set(row, col, Cell::X);
+            if (rows[row][col] == 'O') board.set(row, col, Cell::O);
+        }
+    }
+    ASSERT_FALSE(rules.isGameOver(board));
+    MediumAI ai;
+    const Position move = getAIMove(ai, board, rules, Cell::X);
+    ASSERT_TRUE(rules.isValidMove(board, move));
+    board.set(move.row, move.col, Cell::X);
+    EXPECT_EQ(rules.winner(board), Cell::O);
 }
 
 // =========================================================================

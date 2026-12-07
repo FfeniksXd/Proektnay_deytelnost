@@ -1,0 +1,59 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "testing",
+      "displayName": "Testing",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/testing",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "BUILD_TESTING": "ON",
+        "TICTACTOE_GUI_ONLY": "OFF"
+      }
+    },
+    {
+      "name": "gui-unit",
+      "displayName": "GUI с заглушками",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/gui-unit",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "BUILD_TESTING": "ON",
+        "TICTACTOE_GUI_ONLY": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "testing",
+      "configurePreset": "testing"
+    },
+    {
+      "name": "gui-unit",
+      "configurePreset": "gui-unit"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "testing",
+      "configurePreset": "testing",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "gui-unit",
+      "configurePreset": "gui-unit",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    }
+  ]
+}

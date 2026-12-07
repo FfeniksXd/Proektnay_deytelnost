@@ -1,6 +1,6 @@
 #pragma once
 
-#include "IGameController.h"
+#include "GameSession.h"
 
 #include <QElapsedTimer>
 #include <QObject>
@@ -8,21 +8,22 @@
 #include <QTimer>
 #include <memory>
 
-class GameSession;
 class GameWindow;
-class HostedGame;
-class JoinedGame;
+class GuiBackend;
+class GuiSession;
 class QMessageBox;
 enum class HostSide;
 
 class SessionBinding : public QObject, private IGameObserver {
 public:
     explicit SessionBinding(GameWindow& window);
+    SessionBinding(GameWindow& window, GuiBackend& backend);
     ~SessionBinding() override;
 
     const IGameController* controller() const;
 
 private:
+    enum class Kind { Local, Hosting, Joined };
     enum class Phase { Stopped, Waiting, Playing, Finished, Paused };
     using RequestResponse = void (IGameController::*)(bool);
 
@@ -32,12 +33,15 @@ private:
     void clearSession();
     void bind(IGameController& controller);
     void updateControls();
+    void continueGame();
+    bool writeLocalGame();
     void showTurn();
     void showReconnectCountdown();
     void askForConsent(const QString& title, const QString& text, RequestResponse respond);
     void dismissConsent();
     void onGameStarted(Cell yourSide) override;
     void onBoardChanged(const Board& board) override;
+    void onMoveApplied(const MoveRecord& move, int moveNo) override;
     void onTurnChanged(Cell player) override;
     void onGameOver(std::optional<Cell> winner) override;
     void onThinkingChanged(Cell player, bool thinking) override;
@@ -52,9 +56,11 @@ private:
     void onError(const std::string& code, const std::string& text) override;
 
     GameWindow& window_;
-    std::unique_ptr<HostedGame> hostedGame_;
-    std::unique_ptr<JoinedGame> joinedGame_;
-    std::unique_ptr<GameSession> localGame_;
+    GuiBackend& backend_;
+    std::unique_ptr<GuiSession> session_;
+    Kind kind_ = Kind::Local;
+    std::vector<MoveRecord> localHistory_;
+    SessionConfig localConfig_{};
     IGameController* controller_ = nullptr;
     QPointer<QMessageBox> consent_;
     QTimer reconnectTimer_;

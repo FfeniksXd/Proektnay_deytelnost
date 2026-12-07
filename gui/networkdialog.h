@@ -1,6 +1,6 @@
 #pragma once
 
-#include "LanGameCatalog.h"
+#include "guibackend.h"
 
 #include <QDialog>
 #include <QStringList>
@@ -16,7 +16,7 @@ class NetworkDialog : public QDialog {
 public:
     enum Result { Create = QDialog::Accepted + 1, Join };
 
-    NetworkDialog(int boardSize, quint16 hostedPort, QWidget* parent);
+    NetworkDialog(int boardSize, quint16 hostedPort, GuiBackend& backend, QWidget* parent);
 
     QString gameName() const;
     HostSide hostSide() const;
@@ -40,5 +40,6 @@ private:
     QLineEdit* gameSearch_ = nullptr;
     QListWidget* games_ = nullptr;
     QLabel* searchStatus_ = nullptr;
-    LanGameCatalog catalog_;
+    GuiBackend& backend_;
+    std::unique_ptr<GuiCatalog> catalog_;
 };

@@ -1,6 +1,5 @@
 #include "networkdialog.h"
-#include "GameName.h"
-#include "HostedGame.h"
+#include "NetworkHost.h"
 
 #include <QComboBox>
 #include <QFormLayout>
@@ -23,9 +22,10 @@ QSpinBox* portInput(QWidget* parent, const char* name) {
 }
 }
 
-NetworkDialog::NetworkDialog(int boardSize, quint16 hostedPort, QWidget* parent)
+NetworkDialog::NetworkDialog(int boardSize, quint16 hostedPort, GuiBackend& backend, QWidget* parent)
     : QDialog(parent), hostedPort_(hostedPort),
-      localAddresses_(hostedPort ? HostedGame::localAddresses() : QStringList{}) {
+      localAddresses_(hostedPort ? backend.localAddresses() : QStringList{}),
+      backend_(backend), catalog_(backend.makeCatalog()) {
     setObjectName("terminal");
     setWindowTitle(tr("Игра по сети"));
     auto* layout = new QVBoxLayout(this);
@@ -40,16 +40,16 @@ NetworkDialog::NetworkDialog(int boardSize, quint16 hostedPort, QWidget* parent)
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     layout->addWidget(cancel, 0, Qt::AlignRight);
 
-    catalog_.setOnChanged([this] { refreshGames(); });
+    catalog_->setOnChanged([this] { refreshGames(); });
     connect(tabs, &QTabWidget::currentChanged, this, [this, tabs, joinPage] {
         if (tabs->currentWidget() != joinPage) {
-            catalog_.stop();
-        } else if (catalog_.start()) {
+            catalog_->stop();
+        } else if (catalog_->start()) {
             gameSearch_->setEnabled(true);
             refreshGames();
         } else {
             gameSearch_->setEnabled(false);
-            searchStatus_->setText(tr("Поиск недоступен. %1").arg(catalog_.errorString()));
+            searchStatus_->setText(tr("Поиск недоступен. %1").arg(catalog_->errorString()));
         }
     });
     resize(535, 440);
@@ -79,7 +79,7 @@ QWidget* NetworkDialog::createHostPage(int boardSize) {
     create->setObjectName("hostNetworkGame");
     connect(create, &QPushButton::clicked, this, [this] { done(Create); });
     const auto updateCreate = [this, boardSize, hint, create] {
-        const bool validName = gamename::sanitize(name_->text().toStdString()).has_value();
+        const bool validName = backend_.validGameName(name_->text());
         create->setEnabled(boardSize > 0 && validName);
         hint->setText(boardSize == 0 ? tr("Укажите размер поля в главном окне")
                      : !validName ? tr("Введите название длиной от 1 до 32 символов")
@@ -157,7 +157,7 @@ void NetworkDialog::refreshGames() {
     const QString query = gameSearch_->text().trimmed();
 
     games_->clear();
-    for (const auto& game : catalog_.findByName(query.toStdString())) {
+    for (const auto& game : catalog_->findByName(query.toStdString())) {
         const auto address = QString::fromStdString(game.address);
         if (!game.open || isOwnGame(address, game.port)) {
             continue;

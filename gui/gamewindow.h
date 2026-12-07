@@ -24,12 +24,15 @@ public:
     void setUndoAvailable(bool enabled);
     void setRestartAvailable(bool enabled);
     void setNetworkAvailable();
+    void setContinueAvailable(bool enabled);
+    void showLocalSettings(int size, bool againstBot, int difficulty, Cell humanSide);
     void showNetworkSide(const QString& side);
 
 signals:
-    void newGameRequested(int size, int winLength, bool againstBot, int difficulty);
+    void newGameRequested(int size, int winLength, bool againstBot, int difficulty, Cell humanSide);
     void networkGameRequested(int size, int winLength);
     void cellActivated(int row, int column);
+    void continueGameRequested();
     void undoRequested();
     void restartRequested();
 
@@ -47,9 +50,12 @@ private:
     QLabel* winLengthLabel_ = nullptr;
     QLabel* statusLabel_ = nullptr;
     QLabel* networkSideLabel_ = nullptr;
+    QRadioButton* twoPlayers_ = nullptr;
     QRadioButton* botMode_ = nullptr;
+    QComboBox* botSide_ = nullptr;
     QComboBox* difficulty_ = nullptr;
     QPushButton* newGameButton_ = nullptr;
+    QPushButton* continueButton_ = nullptr;
     QPushButton* networkButton_ = nullptr;
     QPushButton* undoButton_ = nullptr;
     QPushButton* restartButton_ = nullptr;

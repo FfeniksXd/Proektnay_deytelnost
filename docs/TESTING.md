@@ -57,7 +57,7 @@ code .
 | GuiIntegration | `singleSizeStartsSessionAndClickMakesMove` | Ввод размера и ход мышью в настоящей сессии |
 | GuiIntegration | `botModeUpdatesBoardFromSession` | Отображение хода настоящего бота |
 | GuiIntegration | `undoAndRestartButtonsUpdateBoard` | Работу кнопок отмены и перезапуска с живой сессией |
-| GuiIntegration | `winnerFromTeamRulesIsDisplayed` | Реакцию окна на четвёртый знак при правилах 4×4 |
+| GuiIntegration | `winnerFromTeamRulesIsDisplayed` | Реакцию окна на четвёртый знак на поле 5×5 |
 | GuiIntegration | `drawFromTeamRulesIsDisplayed` | Реакцию окна на ничью |
 | GuiIntegration | `networkMoveAndRemoteReplyReachGui` | Отображение обоих ходов при обмене по TCP |
 | GuiIntegration | `networkRefusalIsDisplayed` | Ошибку подключения и возможность повторной попытки |

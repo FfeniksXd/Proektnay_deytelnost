@@ -1,5 +1,6 @@
 #include "gamewindow.h"
 #include "gameboard.h"
+#include "GameMode.h"
 
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -17,10 +18,6 @@
 namespace {
 constexpr int minSide = 3;
 constexpr int maxSide = 20;
-
-int winLength(int size) {
-    return std::clamp(size - 1, 3, 5);
-}
 
 class Scanlines : public QWidget {
 public:
@@ -146,11 +143,11 @@ QWidget* GameWindow::createSettings() {
 
     layout->addSpacing(8);
     layout->addWidget(new QLabel(tr("Режим игры"), sidebar));
-    auto* twoPlayers = new QRadioButton(tr("Два игрока"), sidebar);
-    twoPlayers->setChecked(true);
+    twoPlayers_ = new QRadioButton(tr("Два игрока"), sidebar);
+    twoPlayers_->setChecked(true);
     botMode_ = new QRadioButton(tr("С ботом"), sidebar);
     botMode_->setObjectName("botMode");
-    layout->addWidget(twoPlayers);
+    layout->addWidget(twoPlayers_);
     layout->addWidget(botMode_);
 
     auto* difficultyLabel = new QLabel(tr("Сложность"), sidebar);
@@ -165,15 +162,29 @@ QWidget* GameWindow::createSettings() {
     layout->addWidget(difficultyLabel);
     layout->addWidget(difficulty_);
 
+    auto* sideLabel = new QLabel(tr("Вы играете за"), sidebar);
+    botSide_ = new QComboBox(sidebar);
+    botSide_->setObjectName("botHumanSide");
+    botSide_->addItem(QStringLiteral("X"), static_cast<int>(Cell::X));
+    botSide_->addItem(QStringLiteral("O"), static_cast<int>(Cell::O));
+    sideLabel->setBuddy(botSide_);
+    sideLabel->hide();
+    botSide_->hide();
+    connect(botMode_, &QRadioButton::toggled, sideLabel, &QWidget::setVisible);
+    connect(botMode_, &QRadioButton::toggled, botSide_, &QWidget::setVisible);
+    layout->addWidget(sideLabel);
+    layout->addWidget(botSide_);
+
     layout->addSpacing(12);
     newGameButton_ = new QPushButton(tr("НОВАЯ ИГРА"), sidebar);
     newGameButton_->setObjectName("newGame");
-    auto* continueButton = new QPushButton(tr("ПРОДОЛЖИТЬ ИГРУ"), sidebar);
-    continueButton->setEnabled(false);
-    continueButton->setToolTip(tr("Нет сохранённой партии"));
+    continueButton_ = new QPushButton(tr("ПРОДОЛЖИТЬ ИГРУ"), sidebar);
+    continueButton_->setObjectName("continueGame");
+    setContinueAvailable(false);
+    connect(continueButton_, &QPushButton::clicked, this, &GameWindow::continueGameRequested);
     connect(newGameButton_, &QPushButton::clicked, this, &GameWindow::startNewGame);
     layout->addWidget(newGameButton_);
-    layout->addWidget(continueButton);
+    layout->addWidget(continueButton_);
 
     networkButton_ = new QPushButton(tr("ИГРА ПО СЕТИ"), sidebar);
     networkButton_->setObjectName("networkGame");
@@ -181,7 +192,7 @@ QWidget* GameWindow::createSettings() {
     networkButton_->setToolTip(tr("В этой сборке сетевой модуль недоступен"));
     connect(networkButton_, &QPushButton::clicked, this, [this] {
         const int size = boardSize();
-        emit networkGameRequested(size, winLength(size));
+        emit networkGameRequested(size, defaultWinLength(size));
     });
     layout->addWidget(networkButton_);
     layout->addStretch();
@@ -222,7 +233,7 @@ QWidget* GameWindow::createPlayArea() {
     actions->addStretch();
     layout->addLayout(actions);
 
-    auto* hint = new QLabel(tr("↑ ↓ ← →  Выбор клетки     Enter  Ход"), playArea);
+    auto* hint = new QLabel(tr("Стрелки — клетка     Enter / Пробел — ход"), playArea);
     hint->setObjectName("hint");
     hint->setAlignment(Qt::AlignCenter);
     layout->addWidget(hint);
@@ -236,8 +247,26 @@ int GameWindow::boardSize() const {
 void GameWindow::updateSizePreview() {
     const int size = boardSize();
     winLengthLabel_->setText(tr("В ряд для победы: %1")
-                                 .arg(size ? QString::number(winLength(size)) : QStringLiteral("—")));
+                                 .arg(size ? QString::number(defaultWinLength(size)) : QStringLiteral("—")));
     newGameButton_->setEnabled(size > 0);
+}
+
+void GameWindow::setContinueAvailable(bool enabled) {
+    continueButton_->setEnabled(enabled);
+    continueButton_->setToolTip(enabled ? tr("Продолжить сохранённую локальную партию")
+                                        : tr("Нет сохранённой партии"));
+}
+
+void GameWindow::showLocalSettings(int size, bool againstBot, int difficulty, Cell humanSide) {
+    sizeInput_->setText(QString::number(size));
+    if (againstBot) {
+        botMode_->setChecked(true);
+    } else {
+        twoPlayers_->setChecked(true);
+    }
+    difficulty_->setCurrentIndex(difficulty_->findData(difficulty));
+    botSide_->setCurrentIndex(botSide_->findData(static_cast<int>(humanSide)));
+    board_->reset(size, size);
 }
 
 void GameWindow::startNewGame() {
@@ -247,7 +276,8 @@ void GameWindow::startNewGame() {
     }
     board_->reset(size, size);
     showStatus(tr("ПОЛЕ ГОТОВО"));
-    emit newGameRequested(size, winLength(size), botMode_->isChecked(), difficulty_->currentData().toInt());
+    emit newGameRequested(size, defaultWinLength(size), botMode_->isChecked(),
+                          difficulty_->currentData().toInt(), static_cast<Cell>(botSide_->currentData().toInt()));
     board_->setFocus();
 }
 

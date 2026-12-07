@@ -42,10 +42,32 @@ void GameSession::start() {
     isGameOver_ = false;
     winner_ = std::nullopt;
 
+    resumeRestoredGame();
+}
+
+bool GameSession::restore(const std::vector<Position>& moves) {
+    Board recovered(board_.size());
+    Cell side = Cell::X;
+    std::vector<MoveRecord> history;
+    for (Position move : moves) {
+        if (!rules_.isValidMove(recovered, move)) return false;
+        recovered.set(move.row, move.col, side);
+        if (rules_.isGameOver(recovered)) return false;
+        history.push_back({move, side});
+        side = side == Cell::X ? Cell::O : Cell::X;
+    }
+    resetPending();
+    board_ = std::move(recovered);
+    history_ = std::move(history);
+    currentPlayer_ = side;
+    isGameOver_ = false;
+    winner_.reset();
+    return true;
+}
+
+void GameSession::resumeRestoredGame() {
     notifyBoardChanged();
     notifyTurnChanged();
-
-    // Если первым ходит ИИ, он делает ход сразу
     advance();
 }
 
@@ -167,9 +189,13 @@ void GameSession::notifyTurnChanged() {
 // Откат: убираем ходы, пока очередь не вернётся к человеку.
 // Человек vs человек: откатывается 1 ход. Человек vs ИИ: пара ходов.
 // Если ИИ ещё думает, откатывается только ход человека, ответ ИИ станет устаревшим.
+bool GameSession::canUndo() const {
+    // When the bot opens as X, its opening move is the starting position for O.
+    return !history_.empty() && !(playerX_ && (playerO_ || history_.size() == 1));
+}
+
 void GameSession::requestUndo() {
-    if (history_.empty()) return;
-    if (playerX_ && playerO_) return; // ИИ против ИИ: откат не нужен
+    if (!canUndo()) return;
 
     resetPending();
 

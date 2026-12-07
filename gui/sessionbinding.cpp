@@ -1,7 +1,7 @@
 #include "sessionbinding.h"
 #include "gamewindow.h"
 #include "networkdialog.h"
-#include "GameSession.h"
+#include "localgame.h"
 #include "HostedGame.h"
 #include "JoinedGame.h"
 
@@ -20,18 +20,22 @@ QString symbol(Cell player) {
 SessionBinding::SessionBinding(GameWindow& window) : window_(window) {
     window_.setBoardInteractive(false);
     window_.setNetworkAvailable();
+    window_.setContinueAvailable(loadLocalGame().has_value());
     reconnectTimer_.setInterval(1000);
     connect(&reconnectTimer_, &QTimer::timeout, this, &SessionBinding::showReconnectCountdown);
     connect(&window_, &GameWindow::newGameRequested, this,
-            [this](int size, int length, bool againstBot, int difficulty) {
-                const SessionConfig config{{"Classic", size, length, false}, PlayerType::Human,
-                                            againstBot ? PlayerType::AI : PlayerType::Human,
+            [this](int size, int length, bool againstBot, int difficulty, Cell humanSide) {
+                const SessionConfig config{{"Classic", size, length, false},
+                                            againstBot && humanSide == Cell::O ? PlayerType::AI : PlayerType::Human,
+                                            againstBot && humanSide == Cell::X ? PlayerType::AI : PlayerType::Human,
                                             difficulty};
                 clearSession();
+                localConfig_ = config;
                 localGame_ = std::make_unique<GameSession>(config);
                 bind(*localGame_);
                 localGame_->start();
             });
+    connect(&window_, &GameWindow::continueGameRequested, this, &SessionBinding::continueGame);
     connect(&window_, &GameWindow::networkGameRequested, this, &SessionBinding::openNetworkDialog);
     connect(&window_, &GameWindow::cellActivated, this, [this](int row, int column) {
         if (controller_ && !controller_->makeHumanMove({row, column})) {
@@ -48,6 +52,38 @@ SessionBinding::SessionBinding(GameWindow& window) : window_(window) {
             controller_->requestRestart();
         }
     });
+}
+
+void SessionBinding::continueGame() {
+    const auto save = loadLocalGame();
+    if (!save) {
+        window_.setContinueAvailable(false);
+        window_.showStatus(tr("НЕ УДАЛОСЬ ОТКРЫТЬ СОХРАНЁННУЮ ПАРТИЮ"));
+        return;
+    }
+    auto restored = std::make_unique<GameSession>(save->config);
+    if (!restored->restore(save->moves)) {
+        discardLocalGame();
+        window_.setContinueAvailable(false);
+        window_.showStatus(tr("СОХРАНЕНИЕ ПАРТИИ ПОВРЕЖДЕНО"));
+        return;
+    }
+    clearSession();
+    localConfig_ = save->config;
+    localGame_ = std::move(restored);
+    const bool botOpens = localConfig_.playerX == PlayerType::AI;
+    window_.showLocalSettings(localConfig_.mode.boardSize, botOpens || localConfig_.playerO == PlayerType::AI,
+                              localConfig_.aiDifficulty, botOpens ? Cell::O : Cell::X);
+    bind(*localGame_);
+    localGame_->resumeRestoredGame();
+}
+
+bool SessionBinding::writeLocalGame() {
+    if (!localGame_) return true;
+    const bool keep = !localGame_->isGameOver() && !localGame_->history().empty();
+    const bool written = keep ? saveLocalGame(localConfig_, localGame_->history()) : discardLocalGame();
+    window_.setContinueAvailable(written ? keep : loadLocalGame().has_value());
+    return written;
 }
 
 SessionBinding::~SessionBinding() {
@@ -149,6 +185,7 @@ void SessionBinding::onTurnChanged(Cell player) {
         phase_ = Phase::Playing;
         showTurn();
     }
+    if (!writeLocalGame()) window_.showStatus(tr("НЕ УДАЛОСЬ ЗАПИСАТЬ СОХРАНЕНИЕ ПАРТИИ"));
     updateControls();
 }
 
@@ -156,8 +193,9 @@ void SessionBinding::onGameOver(std::optional<Cell> winner) {
     phase_ = Phase::Finished;
     dismissConsent();
     updateControls();
-    window_.showStatus(winner ? QStringLiteral("ПОБЕДИЛ: %1").arg(symbol(*winner))
-                              : QStringLiteral("НИЧЬЯ"));
+    const auto result = winner ? QStringLiteral("ПОБЕДИЛ: %1").arg(symbol(*winner))
+                               : QStringLiteral("НИЧЬЯ");
+    window_.showStatus(writeLocalGame() ? result : result + tr("\nНЕ УДАЛОСЬ УДАЛИТЬ СОХРАНЕНИЕ"));
 }
 
 void SessionBinding::onThinkingChanged(Cell player, bool thinking) {
@@ -198,9 +236,11 @@ void SessionBinding::onError(const std::string&, const std::string& text) {
 void SessionBinding::updateControls() {
     const bool playing = phase_ == Phase::Playing;
     const bool actions = !consent_ && (playing || phase_ == Phase::Finished);
-    const bool myTurn = localGame_ || networkSide_ == turn_;
+    const bool myTurn = localGame_
+        ? (turn_ == Cell::X ? localConfig_.playerX : localConfig_.playerO) == PlayerType::Human
+        : networkSide_ == turn_;
     window_.setBoardInteractive(playing && !consent_ && !thinking_ && myTurn);
-    window_.setUndoAvailable(actions && hasMoves_ && (localGame_ || (playing && !myTurn)));
+    window_.setUndoAvailable(actions && (localGame_ ? localGame_->canUndo() : hasMoves_ && playing && !myTurn));
     window_.setRestartAvailable(actions);
 }
 

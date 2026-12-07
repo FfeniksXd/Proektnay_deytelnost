@@ -1,4 +1,9 @@
 #pragma once
+#include <algorithm>
+
+constexpr int defaultWinLength(int size) {
+    return size == 4 ? 4 : std::clamp(size - 1, 3, 5);
+}
 #include <string>
 
 struct GameMode {

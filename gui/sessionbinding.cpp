@@ -23,11 +23,13 @@ SessionBinding::SessionBinding(GameWindow& window) : window_(window) {
     reconnectTimer_.setInterval(1000);
     connect(&reconnectTimer_, &QTimer::timeout, this, &SessionBinding::showReconnectCountdown);
     connect(&window_, &GameWindow::newGameRequested, this,
-            [this](int size, int length, bool againstBot, int difficulty) {
-                const SessionConfig config{{"Classic", size, length, false}, PlayerType::Human,
-                                            againstBot ? PlayerType::AI : PlayerType::Human,
+            [this](int size, int length, bool againstBot, int difficulty, Cell humanSide) {
+                const SessionConfig config{{"Classic", size, length, false},
+                                            againstBot && humanSide == Cell::O ? PlayerType::AI : PlayerType::Human,
+                                            againstBot && humanSide == Cell::X ? PlayerType::AI : PlayerType::Human,
                                             difficulty};
                 clearSession();
+                if (againstBot) localHumanSide_ = humanSide;
                 localGame_ = std::make_unique<GameSession>(config);
                 bind(*localGame_);
                 localGame_->start();
@@ -69,6 +71,7 @@ void SessionBinding::clearSession() {
     thinking_ = false;
     hasMoves_ = false;
     networkSide_.reset();
+    localHumanSide_.reset();
     window_.showNetworkSide({});
     updateControls();
 }
@@ -135,8 +138,8 @@ void SessionBinding::onGameStarted(Cell yourSide) {
 
 void SessionBinding::onBoardChanged(const Board& board) {
     auto cells = board.cells();
-    hasMoves_ = std::any_of(cells.begin(), cells.end(), [](Cell cell) {
-        return cell != Cell::Empty;
+    hasMoves_ = std::any_of(cells.begin(), cells.end(), [this](Cell cell) {
+        return localHumanSide_ ? cell == *localHumanSide_ : cell != Cell::Empty;
     });
     window_.showPosition(board.size(), std::move(cells));
     updateControls();
@@ -198,7 +201,7 @@ void SessionBinding::onError(const std::string&, const std::string& text) {
 void SessionBinding::updateControls() {
     const bool playing = phase_ == Phase::Playing;
     const bool actions = !consent_ && (playing || phase_ == Phase::Finished);
-    const bool myTurn = localGame_ || networkSide_ == turn_;
+    const bool myTurn = localGame_ ? !localHumanSide_ || localHumanSide_ == turn_ : networkSide_ == turn_;
     window_.setBoardInteractive(playing && !consent_ && !thinking_ && myTurn);
     window_.setUndoAvailable(actions && hasMoves_ && (localGame_ || (playing && !myTurn)));
     window_.setRestartAvailable(actions);

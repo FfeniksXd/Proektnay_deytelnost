@@ -63,6 +63,7 @@ private:
     Phase phase_ = Phase::Stopped;
     Cell turn_ = Cell::X;
     std::optional<Cell> networkSide_;
+    std::optional<Cell> localHumanSide_;
     bool hasMoves_ = false;
     bool thinking_ = false;
 };

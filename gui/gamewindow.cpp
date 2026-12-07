@@ -19,7 +19,7 @@ constexpr int minSide = 3;
 constexpr int maxSide = 20;
 
 int winLength(int size) {
-    return std::clamp(size - 1, 3, 5);
+    return size == 4 ? 4 : std::clamp(size - 1, 3, 5);
 }
 
 class Scanlines : public QWidget {
@@ -165,6 +165,19 @@ QWidget* GameWindow::createSettings() {
     layout->addWidget(difficultyLabel);
     layout->addWidget(difficulty_);
 
+    auto* sideLabel = new QLabel(tr("Вы играете за"), sidebar);
+    botSide_ = new QComboBox(sidebar);
+    botSide_->setObjectName("botHumanSide");
+    botSide_->addItem(QStringLiteral("X"), static_cast<int>(Cell::X));
+    botSide_->addItem(QStringLiteral("O"), static_cast<int>(Cell::O));
+    sideLabel->setBuddy(botSide_);
+    sideLabel->hide();
+    botSide_->hide();
+    connect(botMode_, &QRadioButton::toggled, sideLabel, &QWidget::setVisible);
+    connect(botMode_, &QRadioButton::toggled, botSide_, &QWidget::setVisible);
+    layout->addWidget(sideLabel);
+    layout->addWidget(botSide_);
+
     layout->addSpacing(12);
     newGameButton_ = new QPushButton(tr("НОВАЯ ИГРА"), sidebar);
     newGameButton_->setObjectName("newGame");
@@ -222,7 +235,7 @@ QWidget* GameWindow::createPlayArea() {
     actions->addStretch();
     layout->addLayout(actions);
 
-    auto* hint = new QLabel(tr("↑ ↓ ← →  Выбор клетки     Enter  Ход"), playArea);
+    auto* hint = new QLabel(tr("Стрелки — клетка     Enter / Пробел — ход"), playArea);
     hint->setObjectName("hint");
     hint->setAlignment(Qt::AlignCenter);
     layout->addWidget(hint);
@@ -247,7 +260,8 @@ void GameWindow::startNewGame() {
     }
     board_->reset(size, size);
     showStatus(tr("ПОЛЕ ГОТОВО"));
-    emit newGameRequested(size, winLength(size), botMode_->isChecked(), difficulty_->currentData().toInt());
+    emit newGameRequested(size, winLength(size), botMode_->isChecked(),
+                          difficulty_->currentData().toInt(), static_cast<Cell>(botSide_->currentData().toInt()));
     board_->setFocus();
 }
 

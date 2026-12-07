@@ -27,7 +27,7 @@ public:
     void showNetworkSide(const QString& side);
 
 signals:
-    void newGameRequested(int size, int winLength, bool againstBot, int difficulty);
+    void newGameRequested(int size, int winLength, bool againstBot, int difficulty, Cell humanSide);
     void networkGameRequested(int size, int winLength);
     void cellActivated(int row, int column);
     void undoRequested();
@@ -48,6 +48,7 @@ private:
     QLabel* statusLabel_ = nullptr;
     QLabel* networkSideLabel_ = nullptr;
     QRadioButton* botMode_ = nullptr;
+    QComboBox* botSide_ = nullptr;
     QComboBox* difficulty_ = nullptr;
     QPushButton* newGameButton_ = nullptr;
     QPushButton* networkButton_ = nullptr;

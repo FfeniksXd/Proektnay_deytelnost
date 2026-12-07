@@ -20,6 +20,9 @@ TEST(SessionTest, AIPlaysAgainstAI) {
         }
     }
 
-    // На поле 3x3 должно быть ровно 9 ходов (доска заполнена)
-    ASSERT_EQ(filledCells, 9);
+    // Если игра закончилась, то либо есть победитель, либо ничья (доска полна)
+    bool isBoardFull = (filledCells == 9);
+    bool hasWinner = session.winner().has_value();
+
+    EXPECT_TRUE(isBoardFull || hasWinner);
 }

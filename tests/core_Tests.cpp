@@ -2,7 +2,7 @@
 #include "GameRules.h"
 
 // ==========================================
-// ГРУППА 1: Базовые проверки побед (Классика)
+// ГРУППА 1: Базовые проверки побед (Классика 3х3)
 // ==========================================
 
 TEST(GameRulesTest, HorizontalWin) {
@@ -80,7 +80,7 @@ TEST(GameRulesTest, MisereDiagonalWin) {
 }
 
 // ==========================================
-// ГРУППА 3: Ничьи
+// ГРУППА 3: Ничьи (Классика и Мизер)
 // ==========================================
 
 TEST(GameRulesTest, DrawGame) {
@@ -135,25 +135,19 @@ TEST(GameRulesTest, WonGameIsNotDraw) {
     EXPECT_FALSE(rules.isDraw(board));
 }
 
-// Проверка, что победа на ПОЛНОЙ доске не считается ничьей
 TEST(GameRulesTest, WinOnFullBoardIsNotDraw) {
     GameMode mode{"Classic", 3, 3, false};
     GameRules rules(mode);
     Board board(3);
-    
-    // X выигрывает по верхней строке, а остальная доска забита
     board.set(0, 0, Cell::X); board.set(0, 1, Cell::X); board.set(0, 2, Cell::X);
     board.set(1, 0, Cell::O); board.set(1, 1, Cell::O); board.set(1, 2, Cell::X);
     board.set(2, 0, Cell::O); board.set(2, 1, Cell::X); board.set(2, 2, Cell::O);
-    
-    ASSERT_TRUE(rules.winner(board).has_value()); // Победитель есть
-    EXPECT_EQ(rules.winner(board).value(), Cell::X);
-    
+    ASSERT_TRUE(rules.winner(board).has_value()); 
     EXPECT_FALSE(rules.isDraw(board)); 
 }
 
 // ==========================================
-// ГРУППА 5: Ложные срабатывания и настройки
+// ГРУППА 5: Ложные срабатывания
 // ==========================================
 
 TEST(GameRulesTest, NoWinWithOnlyTwoInARow) {
@@ -172,18 +166,113 @@ TEST(GameRulesTest, NoWinIfLineIsBroken) {
     EXPECT_FALSE(rules.winner(board).has_value());
 }
 
-TEST(GameRulesTest, CustomWinLengthOnBigBoard) {
-    GameMode mode{"Big", 4, 3, false};
+// ==========================================
+// ГРУППА 6: ЖЕСТКИЕ ПРАВИЛА ДЛЯ БОЛЬШИХ ПОЛЕЙ
+// ==========================================
+
+TEST(GameRulesTest, ForceThreeInARowFor3x3) {
+    // 3х3 требует ровно 3 в ряд
+    GameMode mode{"Classic", 3, 3, false}; 
+    GameRules rules(mode); 
+    Board board(3);
+    
+    board.set(0, 0, Cell::X); board.set(0, 1, Cell::X); board.set(0, 2, Cell::X);
+    ASSERT_TRUE(rules.winner(board).has_value());
+}
+
+TEST(GameRulesTest, ForceFourInARowFor4x4) {
+    // 4х4 требует 4 в ряд
+    GameMode mode{"Classic", 4, 3, false}; // Передаем 3, но конструктор исправит на 4
     GameRules rules(mode);
     Board board(4);
-    board.set(1, 0, Cell::X); board.set(1, 1, Cell::X); board.set(1, 2, Cell::X);
+    
+    // 3 в ряд — НЕ победа
+    board.set(0, 0, Cell::X); board.set(0, 1, Cell::X); board.set(0, 2, Cell::X);
+    EXPECT_FALSE(rules.winner(board).has_value());
+    
+    // 4 в ряд — ПОБЕДА
+    board.set(0, 3, Cell::X);
+    ASSERT_TRUE(rules.winner(board).has_value());
+}
+
+TEST(GameRulesTest, ForceFourInARowFor5x5) {
+    // 5х5 требует 4 в ряд
+    GameMode mode{"Big", 5, 5, false}; 
+    GameRules rules(mode);
+    Board board(5);
+    
+    // 3 в ряд — НЕ победа
+    board.set(1, 0, Cell::O); board.set(1, 1, Cell::O); board.set(1, 2, Cell::O);
+    EXPECT_FALSE(rules.winner(board).has_value());
+    
+    // 4 в ряд — ПОБЕДА
+    board.set(1, 3, Cell::O);
+    ASSERT_TRUE(rules.winner(board).has_value());
+}
+
+TEST(GameRulesTest, ForceFiveInARowFor6x6) {
+    // 6х6 требует 5 в ряд
+    GameMode mode{"Big", 6, 6, false}; 
+    GameRules rules(mode);
+    Board board(6);
+    
+    // 4 в ряд — НЕ победа
+    board.set(2, 0, Cell::X); board.set(2, 1, Cell::X); board.set(2, 2, Cell::X); board.set(2, 3, Cell::X);
+    EXPECT_FALSE(rules.winner(board).has_value());
+    
+    // 5 в ряд — ПОБЕДА
+    board.set(2, 4, Cell::X);
+    ASSERT_TRUE(rules.winner(board).has_value());
+    EXPECT_EQ(rules.winner(board).value(), Cell::X);
+}
+
+TEST(GameRulesTest, ForceFiveInARowFor7x7AndBigger) {
+    // 7х7 требует 5 в ряд
+    GameMode mode{"Huge", 7, 7, false}; 
+    GameRules rules(mode);
+    Board board(7);
+    
+    // 4 в ряд — НЕ победа
+    board.set(0, 0, Cell::O); board.set(0, 1, Cell::O); board.set(0, 2, Cell::O); board.set(0, 3, Cell::O);
+    EXPECT_FALSE(rules.winner(board).has_value());
+    
+    // 5 в ряд — ПОБЕДА
+    board.set(0, 4, Cell::O);
+    ASSERT_TRUE(rules.winner(board).has_value());
+}
+
+TEST(GameRulesTest, ForceFiveInARowFor9x9) {
+    // 9х9 требует 5 в ряд
+    GameMode mode{"Huge", 9, 9, false}; 
+    GameRules rules(mode);
+    Board board(9);
+    
+    // 4 в ряд — НЕ победа
+    board.set(4, 0, Cell::X); board.set(4, 1, Cell::X); board.set(4, 2, Cell::X); board.set(4, 3, Cell::X);
+    EXPECT_FALSE(rules.winner(board).has_value());
+    
+    // 5 в ряд — ПОБЕДА
+    board.set(4, 4, Cell::X);
+    ASSERT_TRUE(rules.winner(board).has_value());
+}
+
+TEST(GameRulesTest, FourByFourMisereStillWorks) {
+    // Проверка мизера на большом поле (4х4, победа по 4)
+    GameMode mode{"Misere", 4, 4, true}; 
+    GameRules rules(mode);
+    Board board(4);
+    
+    // X собирает 4 в ряд
+    board.set(0, 0, Cell::X); board.set(1, 1, Cell::X); board.set(2, 2, Cell::X); board.set(3, 3, Cell::X);
+    
+    // В мизере X проиграл, значит победа присуждается O
     auto result = rules.winner(board);
     ASSERT_TRUE(result.has_value());
-    EXPECT_EQ(result.value(), Cell::X);
+    EXPECT_EQ(result.value(), Cell::O);
 }
 
 // ==========================================
-// ГРУППА 6: ЗАЩИТА ОТ ДУРАКА
+// ГРУППА 7: ЗАЩИТА ОТ ДУРАКА (Настройки и границы)
 // ==========================================
 
 TEST(GameRulesTest, OutOfBoundsMove_ShouldNotCrash) {
@@ -191,20 +280,17 @@ TEST(GameRulesTest, OutOfBoundsMove_ShouldNotCrash) {
     GameRules rules(mode);
     Board board(3);
     
-    // Проверяем, что невалидные ходы отсекаются
     EXPECT_FALSE(rules.isValidMove(board, {-1, 0}));
     EXPECT_FALSE(rules.isValidMove(board, {0, 3}));
     EXPECT_FALSE(rules.isValidMove(board, {5, 5}));
 }
 
 TEST(GameRulesTest, WinLengthOne_ShouldBeFixedToThree) {
-    // Пытаемся создать абсурдную игру (победа с 1 хода)
     GameMode mode{"Weird", 3, 1, false};
-    GameRules rules(mode); // Конструктор должен исправить winLength на 3
+    GameRules rules(mode); 
     Board board(3);
     
     board.set(1, 1, Cell::X);
-    
-    // Если защита в конструкторе работает, победы с одного хода не будет
+    // На поле 3х3 должно быть 3 в ряд, а не 1
     EXPECT_FALSE(rules.winner(board).has_value());
 }

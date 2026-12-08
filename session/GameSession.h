@@ -34,6 +34,7 @@ public:
     void start() override;
     bool makeHumanMove(Position p) override;
 
+    bool canUndo() const;
     void requestUndo() override;
     void respondToUndo(bool accept) override;
     void requestRestart() override;
@@ -43,6 +44,11 @@ public:
     Cell currentPlayer() const override;
     bool isGameOver() const override;
     std::optional<Cell> winner() const override;
+
+    // Восстановить незавершённую локальную партию из проверенной последовательности.
+    bool restore(const std::vector<Position>& moves);
+    const std::vector<MoveRecord>& history() const { return history_; }
+    void resumeRestoredGame();
 
     // --- Для сетевой игры (нет в IGameController) ---
     // Откатить ровно один последний ход; очередь возвращается тому, кто его сделал.

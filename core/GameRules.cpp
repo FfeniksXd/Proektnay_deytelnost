@@ -2,11 +2,21 @@
 
 // Конструктор: сохраняем настройки игры
 GameRules::GameRules(GameMode mode) : mode_(mode) {
-    // Нельзя выиграть, построив 1 или 0 в ряд
+    // 1. Базовая защита от абсурда (0 или 1 в ряд)
     if (mode_.winLength <= 1) {
         mode_.winLength = 3; 
     }
-    // Если нужная длина больше поля, победа невозможна (обрабатывается в winner)
+
+    // 2. Жесткие правила для интересного геймплея
+    if (mode_.boardSize == 3) {
+        mode_.winLength = 3;
+    } 
+    else if (mode_.boardSize == 4 || mode_.boardSize == 5) {
+        mode_.winLength = 4;
+    } 
+    else if (mode_.boardSize >= 6) {
+        mode_.winLength = 5; // Для 6х6, 7х7, 8х8 и т.д.
+    }
 }
 
 const GameMode& GameRules::mode() const {

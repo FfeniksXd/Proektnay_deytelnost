@@ -1,8 +1,8 @@
-# Пока делаем один тест-заглушку для проверки GTest
+# Проверка тестовой среды. Не проверяет игровую функциональность.
 add_executable(dummy_test dummy_test.cpp)
 target_link_libraries(dummy_test PRIVATE GTest::gtest_main)
 include(GoogleTest)
-gtest_discover_tests(dummy_test)
+gtest_discover_tests(dummy_test PROPERTIES LABELS infrastructure)
 
 #  тесты для сессии
 add_executable(session_tests test_session.cpp)
@@ -87,3 +87,20 @@ add_test(
 add_executable(core_tests core_Tests.cpp)
 target_link_libraries(core_tests PRIVATE core GTest::gtest_main)
 gtest_discover_tests(core_tests)
+add_executable(ai_tests test_ai.cpp)
+target_link_libraries(ai_tests PRIVATE session GTest::gtest_main)
+gtest_discover_tests(ai_tests)
+
+get_filename_component(compiler_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+foreach(target IN ITEMS qt_net_tests qt_lan_tests qt_facades_tests)
+    set_tests_properties(${target} PROPERTIES
+        TIMEOUT 65
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${compiler_bin};PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+endforeach()
+
+add_subdirectory(gui_session)
+set_tests_properties(qt_lan_tests qt_facades_tests PROPERTIES RESOURCE_LOCK tictactoe_lan)
+
+add_executable(session_integration_tests test_session_integration.cpp)
+target_link_libraries(session_integration_tests PRIVATE session core GTest::gtest_main)
+gtest_discover_tests(session_integration_tests)

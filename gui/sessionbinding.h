@@ -1,6 +1,6 @@
 #pragma once
 
-#include "IGameController.h"
+#include "GameSession.h"
 
 #include <QElapsedTimer>
 #include <QObject>
@@ -8,7 +8,6 @@
 #include <QTimer>
 #include <memory>
 
-class GameSession;
 class GameWindow;
 class HostedGame;
 class JoinedGame;
@@ -32,6 +31,8 @@ private:
     void clearSession();
     void bind(IGameController& controller);
     void updateControls();
+    void continueGame();
+    bool writeLocalGame();
     void showTurn();
     void showReconnectCountdown();
     void askForConsent(const QString& title, const QString& text, RequestResponse respond);
@@ -55,6 +56,7 @@ private:
     std::unique_ptr<HostedGame> hostedGame_;
     std::unique_ptr<JoinedGame> joinedGame_;
     std::unique_ptr<GameSession> localGame_;
+    SessionConfig localConfig_{};
     IGameController* controller_ = nullptr;
     QPointer<QMessageBox> consent_;
     QTimer reconnectTimer_;

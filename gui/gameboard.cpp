@@ -10,7 +10,7 @@ GameBoard::GameBoard(QWidget* parent) : QWidget(parent), cells_(9, Cell::Empty) 
     setFocusPolicy(Qt::StrongFocus);
     setMinimumSize(220, 220);
     setAccessibleName(tr("Игровое поле"));
-    setAccessibleDescription(tr("Стрелки выбирают клетку, Enter подтверждает выбор."));
+    setAccessibleDescription(tr("Стрелки выбирают клетку. Enter или Пробел делает ход."));
 }
 
 void GameBoard::reset(int width, int height) {

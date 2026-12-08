@@ -10,3 +10,4 @@ std::vector<Position> emptyCells(const Board& board);
 
 // Случайная пустая клетка (nullopt, если доска заполнена)
 std::optional<Position> randomEmptyCell(const Board& board);
+std::optional<Position> randomPosition(const std::vector<Position>& positions);

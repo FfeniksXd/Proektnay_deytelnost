@@ -1,6 +1,14 @@
+# Результаты сборки
 build/
-*.user
-.vs/
-.idea/
+cmake-build-*/
 CMakeCache.txt
 CMakeFiles/
+
+# Локальные настройки CMake
+/CMakeUserPresets.json
+
+# Локальные настройки среды разработки
+.vscode/
+.vs/
+.idea/
+*.user

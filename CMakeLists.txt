@@ -1,13 +1,20 @@
 cmake_minimum_required(VERSION 3.22)
 project(TicTacToe LANGUAGES CXX)
 
+# 1. Устанавливаем стандарт C++17
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-# set(CMAKE_PREFIX_PATH "C:/Qt/6.12.0/mingw_64")
+# 2. Указываем путь к Qt (ВАЖНО! Раскомментируйте и проверьте диск D или C)
+set(CMAKE_PREFIX_PATH "D:/QT/6.12.0/mingw_64")
+
+# (Блок с MSVC /Zc:__cplusplus можно оставить, он не помешает, но при сборке через MinGW просто проигнорируется)
+if(MSVC)
+    add_compile_options(/Zc:__cplusplus)
+endif()
 
 
-# Модули Qt пользовательского приложения.
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 qt_standard_project_setup()
 

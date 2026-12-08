@@ -187,6 +187,7 @@ private slots:
         QVERIFY(!next.button("continueGame")->isEnabled());
     }
 
+
     void restoresBotModeAndDifficulty() {
         {
             Ui first;
@@ -198,15 +199,27 @@ private slots:
             difficulty->setCurrentIndex(difficulty->findData(2));
             QVERIFY(first.clickButton("newGame"));
             first.clickCell(3, 0, 0);
+
+            // Ждём завершения асинхронного хода бота.
+            QTRY_COMPARE_WITH_TIMEOUT(
+                first.binding.controller()->currentPlayer(),
+                Cell::X, 5000);
         }
+
         Ui next;
         QVERIFY(next.clickButton("continueGame"));
+
+        QTRY_COMPARE_WITH_TIMEOUT(
+            next.binding.controller()->currentPlayer(),
+            Cell::X, 5000);
+
         QVERIFY(next.window.findChild<QRadioButton*>("botMode")->isChecked());
         QCOMPARE(next.window.findChild<QComboBox*>("botDifficulty")->currentData().toInt(), 2);
         QCOMPARE(next.board->displayedCell(0, 0), Cell::X);
         const auto cells = next.binding.controller()->board().cells();
         QCOMPARE(std::count(cells.begin(), cells.end(), Cell::O), 1);
     }
+
 
     void rejectsCorruptLocalHistory() {
         QSettings store(QSettings::IniFormat, QSettings::UserScope, "TicTacToe", "TicTacToe");
@@ -231,12 +244,14 @@ private slots:
         }
     }
 
+
     void botSideRoundTrip() {
         QFETCH(int, side);
         QFETCH(int, level);
         const Cell human = static_cast<Cell>(side);
         const bool botOpens = human == Cell::O;
         std::vector<Cell> saved;
+
         {
             Ui ui;
             auto* mode = ui.window.findChild<QRadioButton*>("botMode");
@@ -249,18 +264,29 @@ private slots:
             levelBox->setCurrentIndex(levelBox->findData(level));
             ui.window.findChild<QLineEdit*>("boardSize")->setText("4");
             QVERIFY(ui.clickButton("newGame"));
+
             const auto* c = ui.binding.controller();
+
+            // Если бот ходит первым, ждём его хода.
+            QTRY_COMPARE_WITH_TIMEOUT(c->currentPlayer(), human, 10000);
+
             auto opening = c->board().cells();
             QCOMPARE(std::count(opening.begin(),opening.end(),Cell::X), botOpens ? 1 : 0);
             QCOMPARE(c->currentPlayer(), human);
             QVERIFY(!ui.button("undoMove")->isEnabled());
+
             const int empty = int(std::find(opening.begin(), opening.end(), Cell::Empty)-opening.begin());
             ui.clickCell(4, empty/4, empty%4);
+
+            // Ждём ответного хода бота.
+            QTRY_COMPARE_WITH_TIMEOUT(c->currentPlayer(), human, 10000);
+
             saved = c->board().cells();
             QCOMPARE(saved[empty], human);
             QCOMPARE(std::count(saved.begin(),saved.end(),Cell::Empty), botOpens ? 13 : 14);
             QCOMPARE(c->currentPlayer(), human);
         }
+
         Ui next;
         QVERIFY(next.clickButton("continueGame"));
         auto* c = next.binding.controller();
@@ -269,19 +295,26 @@ private slots:
         QCOMPARE(c->currentPlayer(), human);
         QCOMPARE(next.window.findChild<QComboBox*>("botHumanSide")->currentData().toInt(), side);
         QCOMPARE(next.window.findChild<QComboBox*>("botDifficulty")->currentData().toInt(), level);
+
         QVERIFY(next.clickButton("undoMove"));
         auto afterUndo = c->board().cells();
         QCOMPARE(std::count(afterUndo.begin(),afterUndo.end(),Cell::X), botOpens ? 1 : 0);
+
         if (botOpens) {
             auto first = std::find(afterUndo.begin(),afterUndo.end(),Cell::X);
             QCOMPARE(saved[first-afterUndo.begin()],Cell::X);
         }
+
         QVERIFY(!next.button("undoMove")->isEnabled());
         QVERIFY(next.clickButton("restartGame"));
-        QCOMPARE(c->currentPlayer(),human);
+
+        // После перезапуска бот также может ходить первым.
+        QTRY_COMPARE_WITH_TIMEOUT(c->currentPlayer(), human, 10000);
+
         auto restarted = c->board().cells();
         QCOMPARE(std::count(restarted.begin(),restarted.end(),Cell::X),botOpens ? 1 : 0);
     }
+
 
     void migratesVersionOneBotSaveOnFourByFour() {
         QSettings store(QSettings::IniFormat, QSettings::UserScope, "TicTacToe", "TicTacToe");
@@ -323,6 +356,7 @@ private slots:
         QCOMPARE(ui.status(), QStringLiteral("ХОД: O"));
     }
 
+
     void botModeUpdatesBoardFromSession() {
         Ui ui;
         auto* bot = ui.window.findChild<QRadioButton*>("botMode");
@@ -332,6 +366,14 @@ private slots:
         QVERIFY(ui.clickButton("newGame"));
         ui.clickCell(3, 1, 1);
 
+        // Ход человека отображается сразу.
+        QCOMPARE(ui.board->displayedCell(1, 1), Cell::X);
+
+        // Ждём завершения асинхронного хода бота.
+        QTRY_COMPARE_WITH_TIMEOUT(
+            ui.binding.controller()->currentPlayer(),
+            Cell::X, 5000);
+
         const auto cells = ui.binding.controller()->board().cells();
         QCOMPARE(std::count(cells.begin(), cells.end(), Cell::X), 1);
         QCOMPARE(std::count(cells.begin(), cells.end(), Cell::O), 1);
@@ -339,6 +381,7 @@ private slots:
         QCOMPARE(ui.board->displayedCell(reply / 3, reply % 3), Cell::O);
         QCOMPARE(ui.status(), QStringLiteral("ХОД: X"));
     }
+
 
     void undoAndRestartButtonsUpdateBoard() {
         Ui ui;

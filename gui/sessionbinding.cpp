@@ -4,7 +4,7 @@
 #include "localgame.h"
 #include "HostedGame.h"
 #include "JoinedGame.h"
-
+#include "AsyncPlayer.h"
 #include <QMessageBox>
 #include <QPushButton>
 
@@ -31,7 +31,7 @@ SessionBinding::SessionBinding(GameWindow& window) : window_(window) {
                                             difficulty};
                 clearSession();
                 localConfig_ = config;
-                localGame_ = std::make_unique<GameSession>(config);
+                localGame_ = createAsyncSession(config);
                 bind(*localGame_);
                 localGame_->start();
             });
@@ -61,7 +61,7 @@ void SessionBinding::continueGame() {
         window_.showStatus(tr("НЕ УДАЛОСЬ ОТКРЫТЬ СОХРАНЁННУЮ ПАРТИЮ"));
         return;
     }
-    auto restored = std::make_unique<GameSession>(save->config);
+    auto restored = createAsyncSession(save->config);
     if (!restored->restore(save->moves)) {
         discardLocalGame();
         window_.setContinueAvailable(false);

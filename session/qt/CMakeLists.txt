@@ -1,3 +1,4 @@
+
 add_library(session_qt STATIC)
 
 target_sources(session_qt PRIVATE
@@ -10,6 +11,9 @@ target_sources(session_qt PRIVATE
     HostedGame.cpp
     JoinedGame.cpp
     LanGameCatalog.h
+
+    AsyncPlayer.h
+    AsyncPlayer.cpp
 )
 
 target_link_libraries(session_qt

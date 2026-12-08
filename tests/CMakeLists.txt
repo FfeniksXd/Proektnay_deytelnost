@@ -104,3 +104,26 @@ set_tests_properties(qt_lan_tests qt_facades_tests PROPERTIES RESOURCE_LOCK tict
 add_executable(session_integration_tests test_session_integration.cpp)
 target_link_libraries(session_integration_tests PRIVATE session core GTest::gtest_main)
 gtest_discover_tests(session_integration_tests)
+
+
+# Тесты асинхронных игроков
+add_executable(async_player_tests test_async_player.cpp)
+
+target_link_libraries(async_player_tests
+    PRIVATE
+        session_qt
+        session
+        core
+        GTest::gtest
+)
+
+add_test(
+    NAME async_player_tests
+    COMMAND async_player_tests
+)
+
+set_tests_properties(async_player_tests PROPERTIES
+    TIMEOUT 30
+    ENVIRONMENT_MODIFICATION
+    "PATH=path_list_prepend:${compiler_bin};PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)

@@ -23,7 +23,7 @@ std::optional<Position> randomPosition(const std::vector<Position>& positions) {
         return std::nullopt;
     }
 
-    static std::mt19937 gen(std::random_device{}());
+    static thread_local std::mt19937 gen(std::random_device{}());
     std::uniform_int_distribution<std::size_t> dis(0, positions.size() - 1);
     return positions[dis(gen)];
 }

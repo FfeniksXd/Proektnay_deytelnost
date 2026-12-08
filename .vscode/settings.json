@@ -1,9 +1,0 @@
-{
-  "cmake.useCMakePresets": "always",
-  "cmake.configureOnOpen": false,
-  "cmake.ctest.testExplorerIntegrationEnabled": true,
-  "cmake.ctest.testSuiteDelimiter": "\\.",
-  "cmake.ctest.testSuiteDelimiterMaxOccurrence": 1,
-  "cmake.ctest.allowParallelJobs": false,
-  "qt-cpp.disableAutoKitGenerationOnOpen": true
-}
